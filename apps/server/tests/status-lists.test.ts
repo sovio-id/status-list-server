@@ -108,6 +108,8 @@ describe("POST /status-lists", () => {
       json({ id: TEST_UUID, jwt }, { "x-api-key": API_KEY }),
     );
     expect(res.status).toBe(201);
+    expect(res.headers.get("etag")).toBe('"0"');
+    expect(res.headers.get("location")).toBe(`/status-lists/${TEST_UUID}`);
     expect(await res.json()).toEqual({ id: TEST_UUID });
   });
 });

@@ -36,10 +36,11 @@ export type TestBitstringStatusListCredential = {
   credentialSubject: {
     id?: string;
     type: string;
-    statusPurpose: string;
+    statusPurpose: string | string[];
     encodedList: string;
     statusSize?: number;
     ttl?: number;
+    statusMessages?: { status: string; message: string }[];
   };
 };
 

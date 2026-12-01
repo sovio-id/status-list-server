@@ -20,18 +20,25 @@ const BITSTRING_CONTENT_TYPE = "application/ld+json";
 
 const VCDM_V2_CONTEXT = "https://www.w3.org/ns/credentials/v2";
 
-const MIN_BITSTRING_LENGTH = 131072;
+const MIN_STATUS_ENTRIES = 131072;
+const MAX_ENCODED_LIST_LENGTH = 2 * 1024 * 1024;
+const MAX_DECOMPRESSED_LIST_LENGTH = 1024 * 1024;
 
-const isValidEncodedList = (encodedList: string): boolean => {
+const getDecodedEncodedList = (encodedList: string): Buffer | undefined => {
   if (!encodedList.startsWith("u")) {
-    return false;
+    return undefined;
+  }
+
+  if (encodedList.length > MAX_ENCODED_LIST_LENGTH) {
+    return undefined;
   }
 
   try {
-    const raw = gunzipSync(Buffer.from(encodedList.slice(1), "base64url"));
-    return raw.length * 8 >= MIN_BITSTRING_LENGTH;
+    return gunzipSync(Buffer.from(encodedList.slice(1), "base64url"), {
+      maxOutputLength: MAX_DECOMPRESSED_LIST_LENGTH,
+    });
   } catch {
-    return false;
+    return undefined;
   }
 };
 
@@ -39,22 +46,84 @@ const toArray = (value: string | string[]): string[] =>
   Array.isArray(value) ? value : [value];
 
 const typeSchema = z.union([z.string(), z.array(z.string())]);
+const statusPurposeSchema = z.union([
+  z.string().min(1),
+  z.array(z.string().min(1)).min(1),
+]);
+const statusMessageSchema = z.looseObject({
+  status: z.string().regex(/^0x[0-9a-fA-F]+$/),
+  message: z.string().min(1),
+});
 
 const bitstringCredentialSubjectSchema = z
   .looseObject({
     id: z.string().optional(),
     type: typeSchema,
-    statusPurpose: z.string().min(1),
-    encodedList: z.string().min(1).refine(isValidEncodedList, {
-      message:
-        "encodedList must be a multibase 'u' base64url gzip of at least 131072 bits",
-    }),
+    statusPurpose: statusPurposeSchema,
+    encodedList: z.string().min(1),
     statusSize: z.number().int().positive().optional(),
     ttl: z.number().int().positive().optional(),
+    statusMessages: z.array(statusMessageSchema).optional(),
   })
   .refine((subject) => toArray(subject.type).includes("BitstringStatusList"), {
     message: "credentialSubject.type must include 'BitstringStatusList'",
-  });
+  })
+  .refine(
+    (subject) => {
+      const raw = getDecodedEncodedList(subject.encodedList);
+      return (
+        raw !== undefined &&
+        raw.length * 8 >= MIN_STATUS_ENTRIES * (subject.statusSize ?? 1)
+      );
+    },
+    {
+      message:
+        "encodedList must be a multibase 'u' base64url gzip of at most 1 MiB with at least 131072 / statusSize entries",
+      path: ["encodedList"],
+    },
+  )
+  .refine(
+    (subject) => {
+      if (!subject.statusMessages) {
+        return true;
+      }
+
+      const possibleStatuses = 2 ** (subject.statusSize ?? 1);
+      const statuses = new Set(
+        subject.statusMessages.map((entry) =>
+          Number.parseInt(entry.status.slice(2), 16),
+        ),
+      );
+
+      return (
+        subject.statusMessages.length === possibleStatuses &&
+        statuses.size === possibleStatuses &&
+        [...statuses].every(
+          (status) => status >= 0 && status < possibleStatuses,
+        )
+      );
+    },
+    {
+      message:
+        "statusMessages must contain exactly one entry for each possible status value",
+      path: ["statusMessages"],
+    },
+  )
+  .refine(
+    (subject) => {
+      if (!toArray(subject.statusPurpose).includes("message")) {
+        return true;
+      }
+
+      return (
+        subject.statusSize !== undefined && subject.statusMessages !== undefined
+      );
+    },
+    {
+      message: 'statusPurpose "message" requires statusSize and statusMessages',
+      path: ["statusPurpose"],
+    },
+  );
 
 const bitstringStatusListCredentialSchema = z
   .looseObject({
@@ -108,28 +177,72 @@ const updateStatusListSchema = z.union([
   bitstringUpdateSchema,
 ]);
 
-const getStatusSize = (vc: BitstringStatusListCredential): number => {
-  const subject = Array.isArray(vc.credentialSubject)
-    ? vc.credentialSubject[0]
-    : vc.credentialSubject;
-  return subject?.statusSize ?? 1;
-};
+const getSubjects = (vc: BitstringStatusListCredential) =>
+  Array.isArray(vc.credentialSubject)
+    ? vc.credentialSubject
+    : [vc.credentialSubject];
 
-const parseIfMatch = (header: string | undefined): number | undefined => {
+const getStatusSizes = (vc: BitstringStatusListCredential): number[] =>
+  getSubjects(vc).map((subject) => subject.statusSize ?? 1);
+
+const sameStatusSizes = (left: number[], right: number[]): boolean =>
+  left.length === right.length &&
+  left.every((statusSize, index) => statusSize === right[index]);
+
+type IfMatch = { kind: "version"; version: number } | { kind: "any" };
+
+const parseIfMatch = (header: string | undefined): IfMatch | undefined => {
   if (!header) {
     return undefined;
   }
 
-  const match = header.trim().match(/^(?:W\/)?"(\d+)"$/);
+  const value = header.trim();
+  if (value === "*") {
+    return { kind: "any" };
+  }
+
+  const match = value.match(/^"(\d+)"$/);
   if (!match) {
     return undefined;
   }
 
   const version = Number(match[1]);
-  return Number.isSafeInteger(version) ? version : undefined;
+  if (!Number.isSafeInteger(version)) {
+    return undefined;
+  }
+
+  return { kind: "version", version };
 };
 
 const etag = (version: number): string => `"${version}"`;
+
+const createdHeaders = (id: string) => ({
+  ETag: etag(0),
+  Location: `/status-lists/${id}`,
+});
+
+const getCacheControl = (vc: BitstringStatusListCredential): string => {
+  const ttls = getSubjects(vc)
+    .map((subject) => subject.ttl)
+    .filter((ttl): ttl is number => ttl !== undefined);
+
+  if (ttls.length === 0) {
+    return "no-store";
+  }
+
+  return `public, max-age=${Math.floor(Math.min(...ttls) / 1000)}`;
+};
+
+const getBitstringCacheControl = (statusList: string): string => {
+  try {
+    const parsed = bitstringStatusListCredentialSchema.safeParse(
+      JSON.parse(statusList),
+    );
+    return parsed.success ? getCacheControl(parsed.data) : "no-store";
+  } catch {
+    return "no-store";
+  }
+};
 
 // POST /status-lists
 app.post(
@@ -158,7 +271,7 @@ app.post(
         format: "token",
       });
 
-      return c.json({ id: data.id }, 201);
+      return c.json({ id: data.id }, 201, createdHeaders(data.id));
     }
 
     await insertStatusList({
@@ -167,7 +280,7 @@ app.post(
       format: "bitstring",
     });
 
-    return c.json({ id: data.id }, 201);
+    return c.json({ id: data.id }, 201, createdHeaders(data.id));
   },
 );
 
@@ -198,13 +311,15 @@ app.patch(
     }
 
     const ifMatchHeader = c.req.header("if-match");
-    const expectedVersion = parseIfMatch(ifMatchHeader);
-    if (ifMatchHeader && expectedVersion === undefined) {
+    const ifMatch = parseIfMatch(ifMatchHeader);
+    if (ifMatchHeader && ifMatch === undefined) {
       return c.json({ error: "Invalid If-Match header" }, 400);
     }
-    if (expectedVersion !== undefined && expectedVersion !== row.version) {
+    if (ifMatch?.kind === "version" && ifMatch.version !== row.version) {
       return c.json({ error: "Status list has been modified" }, 412);
     }
+    const expectedVersion =
+      ifMatch?.kind === "version" ? ifMatch.version : undefined;
 
     const payloadFormat: StatusListFormat =
       "jwt" in data ? "token" : "bitstring";
@@ -232,11 +347,7 @@ app.patch(
         return c.json({ error: "bits cannot be changed after creation" }, 400);
       }
 
-      const updated = await updateStatusList(
-        listId,
-        data.jwt,
-        row.version,
-      );
+      const updated = await updateStatusList(listId, data.jwt, expectedVersion);
       if (!updated) {
         return c.json({ error: "Status list has been modified" }, 412);
       }
@@ -244,21 +355,21 @@ app.patch(
       return c.json({ id: listId }, 200, { ETag: etag(updated.version) });
     }
 
-    let storedStatusSize: number | undefined;
+    let storedStatusSizes: number[] | undefined;
     try {
       const stored = bitstringStatusListCredentialSchema.safeParse(
         JSON.parse(row.status_list),
       );
-      storedStatusSize = stored.success
-        ? getStatusSize(stored.data)
+      storedStatusSizes = stored.success
+        ? getStatusSizes(stored.data)
         : undefined;
     } catch {
-      storedStatusSize = undefined;
+      storedStatusSizes = undefined;
     }
 
     if (
-      storedStatusSize !== undefined &&
-      storedStatusSize !== getStatusSize(data.vc)
+      storedStatusSizes !== undefined &&
+      !sameStatusSizes(storedStatusSizes, getStatusSizes(data.vc))
     ) {
       return c.json(
         { error: "statusSize cannot be changed after creation" },
@@ -296,7 +407,7 @@ app.get("/:list_id", async (c) => {
   if (row.format === "bitstring") {
     return c.body(row.status_list, 200, {
       "Content-Type": BITSTRING_CONTENT_TYPE,
-      "Cache-Control": "no-store",
+      "Cache-Control": getBitstringCacheControl(row.status_list),
       ETag: etag(row.version),
     });
   }

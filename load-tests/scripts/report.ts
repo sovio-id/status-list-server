@@ -177,16 +177,26 @@ const soakReads = (): SoakReads | undefined => {
   }
   if (latencies.length === 0) return undefined;
 
-  const maxStart = Math.max(...latencies.map((item) => item.start));
+  let maxStart = 0;
+  let successes = 0;
+  for (const item of latencies) {
+    if (item.start > maxStart) maxStart = item.start;
+    if (item.ok) successes += 1;
+  }
   const windowSeconds = Math.min(300, Math.max(1, Math.round(maxStart / 3)));
-  const all = latencies.map((item) => item.duration * 1000);
-  const first = latencies
-    .filter((item) => item.start <= windowSeconds)
-    .map((item) => item.duration * 1000);
-  const last = latencies
-    .filter((item) => item.start >= maxStart - windowSeconds)
-    .map((item) => item.duration * 1000);
-  const successes = latencies.filter((item) => item.ok).length;
+  const all: number[] = [];
+  const first: number[] = [];
+  const last: number[] = [];
+  const firstCutoff = windowSeconds;
+  for (const item of latencies) {
+    const ms = item.duration * 1000;
+    all.push(ms);
+    if (item.start <= firstCutoff) first.push(ms);
+  }
+  const lastCutoff = maxStart - windowSeconds;
+  for (const item of latencies) {
+    if (item.start >= lastCutoff) last.push(item.duration * 1000);
+  }
 
   return {
     requests: latencies.length,
@@ -216,16 +226,20 @@ const soakResources = (): SoakResources | undefined => {
     .filter(Boolean)
     .map((line) => line.split(","));
   if (rows.length === 0) return undefined;
-  const cpu = rows.map((cols) => Number(cols[1]) || 0);
-  const mem = rows.map((cols) => cols[2] ?? "0");
-  const db = rows.map((cols) => Number(cols[3]) || 0);
+  let cpuSum = 0;
+  let peakMem = "0";
+  let maxDb = 0;
+  for (const cols of rows) {
+    cpuSum += Number(cols[1]) || 0;
+    const mem = cols[2] ?? "0";
+    if (parseMem(mem) > parseMem(peakMem)) peakMem = mem;
+    const db = Number(cols[3]) || 0;
+    if (db > maxDb) maxDb = db;
+  }
   return {
-    peakMem: mem.reduce(
-      (best, value) => (parseMem(value) > parseMem(best) ? value : best),
-      "0",
-    ),
-    maxDb: `${(Math.max(...db) / 1024 / 1024).toFixed(2)} MiB`,
-    avgCpu: `${(cpu.reduce((a, b) => a + b, 0) / cpu.length).toFixed(2)}%`,
+    peakMem,
+    maxDb: `${(maxDb / 1024 / 1024).toFixed(2)} MiB`,
+    avgCpu: `${(cpuSum / rows.length).toFixed(2)}%`,
     samples: rows.length,
   };
 };

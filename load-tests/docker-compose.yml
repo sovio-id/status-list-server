@@ -4,7 +4,7 @@ services:
   server:
     build:
       context: ..
-      dockerfile: load-tests/Dockerfile.server
+      dockerfile: Dockerfile
     environment:
       DATABASE_URL: file:/app/loadtest.db
       API_KEY: ${API_KEY:-loadtest-key}

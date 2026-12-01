@@ -36,7 +36,6 @@ load-tests/
 ├── scripts/report.ts         # JSON/CSV -> results/report.md
 ├── run.sh                    # host harness (serve -> seed -> run)
 ├── docker-compose.yml        # containerized harness
-├── Dockerfile.server         # source-based server image for the harness
 ├── docker-run.sh             # containerized orchestration
 └── .run/                     # runtime artifacts (gitignored)
 ```
@@ -162,11 +161,10 @@ non-zero k6 exit code means a threshold was breached.
   `node:zlib` + base64url (see `fixtures/generate.ts`), so the seed container
   needs no npm dependencies. The server only *parses* the JWT, so a fake
   signature is sufficient.
-- **The harness serves from source, not the production bundle.** The compiled
-  `apps/server/dist/index.mjs` loads the native `@libsql` binding dynamically
-  and the production `Dockerfile` runner stage ships no `node_modules`, so the
-  bundle cannot start as-is. The harness (`run.sh` and `Dockerfile.server`)
-  runs `apps/server/src/index.ts` directly, which is functionally identical over
-  HTTP. See the note on the production image below.
+- **The harness serves the production bundle.** `docker-compose.yml` builds the
+  root `Dockerfile`, whose runner stage keeps workspace `node_modules` and runs
+  the bundle from `apps/server/dist`, so Bun can resolve dependencies and native
+  bindings. The harness sets `NODE_ENV=test` to disable request logging for
+  benchmarks.
 - **`packages/db` migrations path.** It now uses `fileURLToPath`, so the server
   starts correctly even when the repository path contains spaces.
