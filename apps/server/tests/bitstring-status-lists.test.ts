@@ -5,6 +5,7 @@ import {
   clearDb,
   createTestBitstringCredential,
   createTestStatusListJwt,
+  encodedListOfBytes,
 } from "./helpers";
 
 const TEST_UUID = "00000000-0000-4000-8000-000000000101";
@@ -198,7 +199,12 @@ describe("PATCH /status-lists/:list_id (bitstring)", () => {
     const res = await app.request(
       `/status-lists/${TEST_UUID}`,
       patch(
-        { vc: createTestBitstringCredential({}, { statusSize: 2 }) },
+        {
+          vc: createTestBitstringCredential(
+            {},
+            { statusSize: 2, encodedList: encodedListOfBytes(32768) },
+          ),
+        },
         { "x-api-key": API_KEY },
       ),
     );
@@ -315,7 +321,9 @@ describe("PATCH /status-lists/:list_id optimistic concurrency", () => {
       ),
     );
     expect(res.status).toBe(412);
-    expect(await res.json()).toEqual({ error: "Status list has been modified" });
+    expect(await res.json()).toEqual({
+      error: "Status list has been modified",
+    });
   });
 
   it("rejects a malformed If-Match with 400", async () => {

@@ -1,13 +1,19 @@
 import { gzipSync } from "node:zlib";
 import { StatusList } from "@sd-jwt/jwt-status-list";
 import { db, statusListsTable } from "@status-list-server/db";
+import { clearListMetaCache } from "../src/lib/list-meta-cache";
 
-export const EMPTY_ENCODED_LIST = `u${gzipSync(
-  Buffer.alloc(131072 / 8),
-).toString("base64url")}`;
+export function encodedListOfBytes(bytes: number): string {
+  return `u${gzipSync(Buffer.alloc(bytes)).toString("base64url")}`;
+}
 
-export async function clearDb() {
+export const EMPTY_ENCODED_LIST = encodedListOfBytes(131072 / 8);
+
+export async function clearDb({ keepCache = false } = {}) {
   await db.delete(statusListsTable);
+  if (!keepCache) {
+    clearListMetaCache();
+  }
 }
 
 export function createTestStatusListJwt(
@@ -36,9 +42,10 @@ export type TestBitstringStatusListCredential = {
   credentialSubject: {
     id?: string;
     type: string;
-    statusPurpose: string;
+    statusPurpose: string | string[];
     encodedList: string;
     statusSize?: number;
+    statusMessages?: { status: string; message: string }[];
     ttl?: number;
   };
 };
