@@ -16,7 +16,7 @@
     "@status-list-server/db": "workspace:*",
     "@status-list-server/env": "workspace:*",
     "dotenv": "catalog:",
-    "hono": "^4.8.2",
+    "hono": "^5.0.0",
     "zod": "catalog:"
   },
   "devDependencies": {
