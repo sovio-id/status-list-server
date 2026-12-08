@@ -14,7 +14,10 @@ import {
   immutableSubjectChange,
 } from "../lib/bitstring-status-list";
 import { etag, ifNoneMatchMatches, parseIfMatch } from "../lib/if-match";
-import { MAX_REQUEST_BODY_BYTES } from "../lib/limits";
+import {
+  MAX_DECOMPRESSED_LIST_BYTES,
+  MAX_REQUEST_BODY_BYTES,
+} from "../lib/limits";
 import {
   bitstringListMeta,
   type ListMeta,
@@ -209,12 +212,23 @@ app.patch(
     let meta: ListMeta;
 
     if ("jwt" in data) {
-      const token = readTokenStatusList(data.jwt);
+      if (stored.format !== "token") {
+        return storedListInvalid(c);
+      }
+      // A list stored before the size cap may be larger than a new one, and
+      // must stay updatable at its own length.
+      const token = readTokenStatusList(
+        data.jwt,
+        Math.max(
+          MAX_DECOMPRESSED_LIST_BYTES,
+          (stored.entries * stored.bits) / 8,
+        ),
+      );
       if (token === undefined) {
         return c.json({ error: "Invalid status list JWT" }, 400);
       }
 
-      if (stored.format !== "token" || stored.bits !== token.bits) {
+      if (stored.bits !== token.bits) {
         return c.json({ error: "bits cannot be changed after creation" }, 400);
       }
       // Issued tokens point into the list by index: a shorter list would

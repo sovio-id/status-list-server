@@ -4,7 +4,6 @@ import {
   MAX_CREDENTIAL_SUBJECTS,
   MAX_DECOMPRESSED_LIST_BYTES,
   MAX_DECOMPRESSED_REQUEST_BYTES,
-  MAX_ENCODED_LIST_CHARS,
 } from "./limits";
 
 export const VCDM_V2_CONTEXT = "https://www.w3.org/ns/credentials/v2";
@@ -70,7 +69,7 @@ const bitstringCredentialSubjectSchema = z
     id: z.string().optional(),
     type: typeSchema,
     statusPurpose: statusPurposeSchema,
-    encodedList: z.string().min(1).max(MAX_ENCODED_LIST_CHARS),
+    encodedList: z.string().min(1),
     statusSize: z.number().int().positive().optional(),
     statusMessages: z.array(statusMessageSchema).min(1).optional(),
     ttl: z.number().int().positive().optional(),

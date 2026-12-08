@@ -400,8 +400,9 @@ describe("stored metadata", () => {
   });
 });
 
-describe("rows that cannot be read", () => {
-  // A token list from before the decompression limit existed.
+describe("token lists stored before the size limit", () => {
+  // Written before MAX_DECOMPRESSED_LIST_BYTES existed: larger than a new
+  // list may be.
   const oversized = () =>
     insertLegacyRow({
       id: TEST_UUID,
@@ -409,8 +410,44 @@ describe("rows that cannot be read", () => {
       format: "token",
     });
 
-  it("are still served on GET, without caching", async () => {
+  it("are served on GET with caching, and their metadata saved", async () => {
     await oversized();
+    const res = await app.request(`/status-lists/${TEST_UUID}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=600");
+    expect(
+      JSON.parse((await readRow(TEST_UUID))?.meta ?? "null"),
+    ).toMatchObject({ format: "token", entries: (MIB + 1) * 8 });
+  });
+
+  it("can be updated with a list of the same length", async () => {
+    await oversized();
+    const res = await update({ jwt: tokenListOfBytes(MIB + 1) });
+    expect(res.status).toBe(200);
+  });
+
+  it("cannot grow or shrink", async () => {
+    await oversized();
+    expect((await update({ jwt: tokenListOfBytes(MIB + 2) })).status).toBe(400);
+    expect((await update({ jwt: tokenListOfBytes(16384) })).status).toBe(400);
+  });
+
+  it("does not raise the limit for new lists", async () => {
+    const res = await create({ id: TEST_UUID, jwt: tokenListOfBytes(MIB + 1) });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("rows that cannot be read", () => {
+  const corrupt = () =>
+    insertLegacyRow({
+      id: TEST_UUID,
+      status_list: "not-a.status-list.jwt",
+      format: "token",
+    });
+
+  it("are still served on GET, without caching", async () => {
+    await corrupt();
     const res = await app.request(`/status-lists/${TEST_UUID}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -418,7 +455,7 @@ describe("rows that cannot be read", () => {
   });
 
   it("fail PATCH with 500 rather than skipping the immutability checks", async () => {
-    await oversized();
+    await corrupt();
     const res = await update({ jwt: tokenListOfBytes(16384) });
     expect(res.status).toBe(500);
   });
@@ -442,7 +479,7 @@ describe("backfillListMeta", () => {
     });
     await insertLegacyRow({
       id: ids[2] as string,
-      status_list: tokenListOfBytes(MIB + 1),
+      status_list: "not-a.status-list.jwt",
       format: "token",
     });
     // Written through the API: already has metadata, left alone.

@@ -13,12 +13,11 @@ export const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_DECOMPRESSED_LIST_BYTES = 1024 * 1024;
 
 /**
- * Upper bound for the base64url text of a compressed list, checked before
- * decoding.
+ * Upper bound for decompressing a token list already stored, done once per
+ * row to save its metadata. Lists written before MAX_DECOMPRESSED_LIST_BYTES
+ * existed may be larger.
  */
-export const MAX_ENCODED_LIST_CHARS = Math.ceil(
-  (MAX_REQUEST_BODY_BYTES * 4) / 3,
-);
+export const MAX_STORED_LIST_BYTES = 64 * 1024 * 1024;
 
 /**
  * Upper bound for the number of credentialSubject entries in one

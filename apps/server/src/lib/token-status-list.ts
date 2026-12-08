@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { MAX_DECOMPRESSED_LIST_BYTES, MAX_ENCODED_LIST_CHARS } from "./limits";
+import { MAX_DECOMPRESSED_LIST_BYTES } from "./limits";
 
 const ALLOWED_BITS = new Set([1, 2, 4, 8]);
 
@@ -72,20 +72,23 @@ const readClaims = (jwt: string): TokenStatusListClaims | undefined => {
 
 /**
  * Reads a Status List Token and decodes its list. The list is inflated with
- * a hard output cap, so a compression bomb is rejected instead of being
- * expanded in memory. The signature is not checked here. Returns undefined
- * when the token or its list is malformed.
+ * a hard output cap (`maxBytes`), so a compression bomb is rejected instead
+ * of being expanded in memory. The signature is not checked here. Returns
+ * undefined when the token or its list is malformed or over the cap.
  */
-export const readTokenStatusList = (jwt: string): TokenListMeta | undefined => {
+export const readTokenStatusList = (
+  jwt: string,
+  maxBytes: number = MAX_DECOMPRESSED_LIST_BYTES,
+): TokenListMeta | undefined => {
   const claims = readClaims(jwt);
-  if (!claims || claims.lst.length > MAX_ENCODED_LIST_CHARS) {
+  if (!claims) {
     return undefined;
   }
 
   let raw: Buffer;
   try {
     raw = inflateSync(Buffer.from(claims.lst, "base64url"), {
-      maxOutputLength: MAX_DECOMPRESSED_LIST_BYTES,
+      maxOutputLength: maxBytes,
     });
   } catch {
     return undefined;

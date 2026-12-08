@@ -8,6 +8,7 @@ import {
   type SubjectMeta,
   shortestTtl,
 } from "./bitstring-status-list";
+import { MAX_STORED_LIST_BYTES } from "./limits";
 import { readTokenStatusList, type TokenListMeta } from "./token-status-list";
 
 /**
@@ -82,12 +83,12 @@ export const bitstringListMeta = (subjects: SubjectMeta[]): ListMeta => ({
 });
 
 /**
- * Works out the metadata by decoding the stored payload, under the same
- * decompression limits as a request.
+ * Works out the metadata by decoding the stored payload. Token lists get the
+ * stored-list cap, since lists written before the request cap may be larger.
  */
 const deriveListMeta = (row: StoredRow): ListMeta | undefined => {
   if (row.format === "token") {
-    const meta = readTokenStatusList(row.status_list);
+    const meta = readTokenStatusList(row.status_list, MAX_STORED_LIST_BYTES);
     return meta === undefined ? undefined : { format: "token", ...meta };
   }
 
@@ -103,7 +104,7 @@ const deriveListMeta = (row: StoredRow): ListMeta | undefined => {
  * Returns the metadata of a stored row. Rows written before metadata was
  * stored are decoded once and their metadata saved, so later reads are a
  * JSON parse. Returns undefined when the payload cannot be read: corrupt, or
- * over the decompression limit (see the db:backfill-meta script).
+ * over MAX_STORED_LIST_BYTES (see the db:backfill-meta script).
  */
 export const listMetaFor = async (
   row: StoredRow,
