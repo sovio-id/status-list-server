@@ -3,7 +3,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "build": "tsdown",
+    "build": "rm -rf dist && bun build ./src/index.ts --target bun --outfile dist/index.mjs",
     "check-types": "tsc -b",
     "compile": "bun build --compile --minify --sourcemap --bytecode ./src/index.ts --outfile server",
     "dev": "bun run --hot src/index.ts",
@@ -22,7 +22,6 @@
   "devDependencies": {
     "@status-list-server/config": "workspace:*",
     "@types/bun": "catalog:",
-    "tsdown": "^0.23.9",
     "typescript": "catalog:"
   }
 }
