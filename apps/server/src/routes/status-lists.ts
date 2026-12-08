@@ -77,7 +77,9 @@ app.patch(
     let existingBits: number;
     let newBits: number;
     try {
-      existingBits = getListFromStatusListJWT(row.status_list).getBitsPerStatus();
+      existingBits = getListFromStatusListJWT(
+        row.status_list,
+      ).getBitsPerStatus();
       newBits = getListFromStatusListJWT(jwt).getBitsPerStatus();
     } catch {
       return c.json({ error: "Invalid status list JWT" }, 400);

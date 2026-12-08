@@ -5,7 +5,9 @@ export async function clearDb() {
   await db.delete(statusListsTable);
 }
 
-export function createTestStatusListJwt(bitsPerStatus: 1 | 2 | 4 | 8 = 1): string {
+export function createTestStatusListJwt(
+  bitsPerStatus: 1 | 2 | 4 | 8 = 1,
+): string {
   const list = new StatusList([0, 0, 0, 0], bitsPerStatus);
   const lst = list.compressStatusList();
   const header = { alg: "ES256", typ: "statuslist+jwt" };
