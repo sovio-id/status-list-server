@@ -5,18 +5,46 @@
 
 import { afterAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { db } from "@status-list-server/db";
 
 const EXPECTED_COLUMNS = [
-  { name: "id", type: "TEXT", notnull: 1, pk: 1 },
-  { name: "status_list", type: "TEXT", notnull: 1, pk: 0 },
-  { name: "created_at", type: "INTEGER", notnull: 1, pk: 0 },
-  { name: "updated_at", type: "INTEGER", notnull: 1, pk: 0 },
+  { name: "id", type: "TEXT", notnull: 1, pk: 1, dflt: null },
+  { name: "status_list", type: "TEXT", notnull: 1, pk: 0, dflt: null },
+  { name: "format", type: "TEXT", notnull: 1, pk: 0, dflt: "'token'" },
+  { name: "version", type: "INTEGER", notnull: 1, pk: 0, dflt: "0" },
+  { name: "meta", type: "TEXT", notnull: 0, pk: 0, dflt: null },
+  {
+    name: "created_at",
+    type: "INTEGER",
+    notnull: 1,
+    pk: 0,
+    dflt: "unixepoch()",
+  },
+  {
+    name: "updated_at",
+    type: "INTEGER",
+    notnull: 1,
+    pk: 0,
+    dflt: "unixepoch()",
+  },
 ];
+
+// Every migration listed in drizzle's journal must be applied.
+const MIGRATION_COUNT = (
+  JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../packages/db/src/migrations/meta/_journal.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ) as { entries: unknown[] }
+).entries.length;
 
 describe("migrations on the in-memory test database", () => {
   it("creates the status_lists table", async () => {
@@ -27,6 +55,7 @@ describe("migrations on the in-memory test database", () => {
         type: r.type,
         notnull: Number(r.notnull),
         pk: Number(r.pk),
+        dflt: r.dflt_value,
       })),
     ).toEqual(EXPECTED_COLUMNS);
   });
@@ -35,7 +64,8 @@ describe("migrations on the in-memory test database", () => {
     const res = await db.$client.execute(
       "SELECT count(*) AS n FROM __drizzle_migrations",
     );
-    expect(Number(res.rows[0]?.n)).toBe(1);
+    expect(MIGRATION_COUNT).toBeGreaterThan(0);
+    expect(Number(res.rows[0]?.n)).toBe(MIGRATION_COUNT);
   });
 });
 
@@ -81,12 +111,12 @@ describe("migrations on a database file", () => {
 
     const second = run(`
       const m = await db.$client.execute("SELECT count(*) AS n FROM __drizzle_migrations");
-      const r = await db.$client.execute("SELECT id, status_list, created_at FROM status_lists");
-      console.log(JSON.stringify({ migrations: Number(m.rows[0].n), rows: r.rows.map((x) => [x.id, x.status_list, typeof x.created_at]) }));
+      const r = await db.$client.execute("SELECT id, status_list, format, version, typeof(created_at) AS t FROM status_lists");
+      console.log(JSON.stringify({ migrations: Number(m.rows[0].n), rows: r.rows.map((x) => [x.id, x.status_list, x.format, Number(x.version), x.t]) }));
     `);
     expect(second).toEqual({
-      migrations: 1,
-      rows: [["a", "jwt", "string"]],
+      migrations: MIGRATION_COUNT,
+      rows: [["a", "jwt", "token", 0, "integer"]],
     });
   });
 });

@@ -194,7 +194,11 @@ describe("PATCH /status-lists/:list_id", () => {
       `/status-lists/${TEST_UUID}`,
       new Request("http://localhost", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", "x-api-key": API_KEY },
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": API_KEY,
+          "if-match": '"0"',
+        },
         body: JSON.stringify({ jwt: invalidJwt }),
       }),
     );
@@ -214,7 +218,11 @@ describe("PATCH /status-lists/:list_id", () => {
       `/status-lists/${TEST_UUID}`,
       new Request("http://localhost", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", "x-api-key": API_KEY },
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": API_KEY,
+          "if-match": '"0"',
+        },
         body: JSON.stringify({ jwt: jwt2bit }),
       }),
     );
@@ -236,7 +244,11 @@ describe("PATCH /status-lists/:list_id", () => {
       `/status-lists/${TEST_UUID}`,
       new Request("http://localhost", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", "x-api-key": API_KEY },
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": API_KEY,
+          "if-match": '"0"',
+        },
         body: JSON.stringify({ jwt: updatedJwt }),
       }),
     );

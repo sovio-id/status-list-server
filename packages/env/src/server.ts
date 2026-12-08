@@ -10,6 +10,9 @@ export const env = createEnv({
       .number({ error: "PORT is required" })
       .int("PORT must be an integer")
       .positive("PORT must be a positive number"),
+    // Any value is accepted (e.g. "staging"): the server only checks for
+    // "test", so an unknown value must not stop it from starting.
+    NODE_ENV: z.string().default("development"),
   },
   runtimeEnv: process.env,
   emptyStringAsUndefined: true,

@@ -3,9 +3,10 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "build": "rm -rf dist && bun build ./src/index.ts --target bun --outfile dist/index.mjs",
+    "build": "rm -rf dist && bun build ./src/index.ts ./src/scripts/backfill-list-meta.ts --target bun --outdir dist --entry-naming [name].mjs",
     "check-types": "tsc -b",
     "compile": "bun build --compile --minify --sourcemap --bytecode ./src/index.ts --outfile server",
+    "db:backfill-meta": "bun run src/scripts/backfill-list-meta.ts",
     "dev": "bun run --hot src/index.ts",
     "start": "bun run dist/index.mjs",
     "test": "bun test",

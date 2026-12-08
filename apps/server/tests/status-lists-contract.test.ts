@@ -54,6 +54,30 @@ beforeEach(async () => {
   await clearDb();
 });
 
+// The create and update schemas are unions of strict objects (token { jwt }
+// or bitstring { vc }), so most validation failures report one
+// invalid_union issue with the errors of each branch.
+const undefinedField = (field: string, expected = "string") => ({
+  expected,
+  code: "invalid_type",
+  path: [field],
+  message: `Invalid input: expected ${expected}, received undefined`,
+});
+
+const union = (...branches: unknown[][]) => ({
+  code: "invalid_union",
+  errors: branches,
+  path: [],
+  message: "Invalid input",
+});
+
+const jwtKeyNotAllowed = {
+  code: "unrecognized_keys",
+  keys: ["jwt"],
+  path: [],
+  message: 'Unrecognized key: "jwt"',
+};
+
 describe("zod validation error shapes", () => {
   it("POST with missing id", async () => {
     const res = await post({ jwt: "x" });
@@ -61,12 +85,14 @@ describe("zod validation error shapes", () => {
     expect(res.headers.get("content-type")).toMatch(/^application\/json/);
     expect(await res.json()).toEqual({
       error: [
-        {
-          expected: "string",
-          code: "invalid_type",
-          path: ["id"],
-          message: "Invalid input: expected string, received undefined",
-        },
+        union(
+          [undefinedField("id")],
+          [
+            undefinedField("id"),
+            undefinedField("vc", "object"),
+            jwtKeyNotAllowed,
+          ],
+        ),
       ],
     });
   });
@@ -106,20 +132,26 @@ describe("zod validation error shapes", () => {
   it("POST with wrong types reports every issue in order", async () => {
     const res = await post({ id: 5, jwt: null });
     expect(res.status).toBe(400);
+    const idNumber = {
+      expected: "string",
+      code: "invalid_type",
+      path: ["id"],
+      message: "Invalid input: expected string, received number",
+    };
     expect(await res.json()).toEqual({
       error: [
-        {
-          expected: "string",
-          code: "invalid_type",
-          path: ["id"],
-          message: "Invalid input: expected string, received number",
-        },
-        {
-          expected: "string",
-          code: "invalid_type",
-          path: ["jwt"],
-          message: "Invalid input: expected string, received null",
-        },
+        union(
+          [
+            idNumber,
+            {
+              expected: "string",
+              code: "invalid_type",
+              path: ["jwt"],
+              message: "Invalid input: expected string, received null",
+            },
+          ],
+          [idNumber, undefinedField("vc", "object"), jwtKeyNotAllowed],
+        ),
       ],
     });
   });
@@ -127,15 +159,14 @@ describe("zod validation error shapes", () => {
   it("POST with a JSON array body", async () => {
     const res = await post([]);
     expect(res.status).toBe(400);
+    const notObject = {
+      expected: "object",
+      code: "invalid_type",
+      path: [],
+      message: "Invalid input: expected object, received array",
+    };
     expect(await res.json()).toEqual({
-      error: [
-        {
-          expected: "object",
-          code: "invalid_type",
-          path: [],
-          message: "Invalid input: expected object, received array",
-        },
-      ],
+      error: [union([notObject], [notObject])],
     });
   });
 
@@ -146,30 +177,40 @@ describe("zod validation error shapes", () => {
       body: JSON.stringify({ id: ID, jwt: createTestStatusListJwt() }),
     });
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: { path: string[] }[] };
-    expect(body.error.map((i) => i.path)).toEqual([["id"], ["jwt"]]);
+    expect(await res.json()).toEqual({
+      error: [
+        union(
+          [undefinedField("id"), undefinedField("jwt")],
+          [undefinedField("id"), undefinedField("vc", "object")],
+        ),
+      ],
+    });
   });
 
   it("PATCH with missing jwt", async () => {
     const res = await patch(ID, {});
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
-      error: [
-        {
-          expected: "string",
-          code: "invalid_type",
-          path: ["jwt"],
-          message: "Invalid input: expected string, received undefined",
-        },
-      ],
+      error: [union([undefinedField("jwt")], [undefinedField("vc", "object")])],
     });
   });
 
-  it("unknown body fields are ignored", async () => {
+  it("unknown body fields are rejected with the closest branch's issue", async () => {
+    // zod >= 4.5 reports only the best-matching union branch here; zod 4.4
+    // and earlier wrapped it in an invalid_union with both branches.
     const jwt = createTestStatusListJwt();
     const res = await post({ id: ID, jwt, extra: true });
-    expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ id: ID });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: [
+        {
+          code: "unrecognized_keys",
+          keys: ["extra"],
+          path: [],
+          message: 'Unrecognized key: "extra"',
+        },
+      ],
+    });
   });
 });
 
@@ -262,10 +303,14 @@ describe("token status list JWT round trip", () => {
   it("PATCH replaces the stored list and GET serves the new one", async () => {
     const before = statusListJwt(new Array(16).fill(0), 2);
     const after = statusListJwt([3, 2, 1, 0, ...new Array(12).fill(1)], 2);
-    expect((await post({ id: ID, jwt: before })).status).toBe(201);
+    const created = await post({ id: ID, jwt: before });
+    expect(created.status).toBe(201);
+    const etag = created.headers.get("etag");
+    expect(etag).toBe('"0"');
 
-    const res = await patch(ID, { jwt: after });
+    const res = await patch(ID, { jwt: after }, { "if-match": etag ?? "" });
     expect(res.status).toBe(200);
+    expect(res.headers.get("etag")).toBe('"1"');
     expect(await res.json()).toEqual({ id: ID });
 
     const served = await (await app.request(`/status-lists/${ID}`)).text();
@@ -286,26 +331,67 @@ describe("token status list JWT round trip", () => {
   it("PATCH with an invalid JWT leaves the stored list untouched", async () => {
     const jwt = createTestStatusListJwt();
     await post({ id: ID, jwt });
-    await patch(ID, { jwt: "a.b.c" });
+    const res = await patch(ID, { jwt: "a.b.c" }, { "if-match": '"0"' });
+    expect(res.status).toBe(400);
     expect(await (await app.request(`/status-lists/${ID}`)).text()).toBe(jwt);
   });
 
   it("PATCH that changes bits leaves the stored list untouched", async () => {
     const jwt = createTestStatusListJwt(1);
     await post({ id: ID, jwt });
-    const res = await patch(ID, { jwt: createTestStatusListJwt(4) });
+    const res = await patch(
+      ID,
+      { jwt: createTestStatusListJwt(4) },
+      { "if-match": '"0"' },
+    );
     expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "bits cannot be changed after creation",
+    });
     expect(await (await app.request(`/status-lists/${ID}`)).text()).toBe(jwt);
   });
 
-  it("creating an existing id fails and keeps the first list", async () => {
-    // main has no explicit 409 handling yet: the DB primary key rejects the
-    // insert and Hono's default error handler answers. Assert only that it
-    // is an error and that nothing was overwritten.
+  it("creating an existing id returns 409 and keeps the first list", async () => {
     const first = createTestStatusListJwt(1);
     expect((await post({ id: ID, jwt: first })).status).toBe(201);
     const res = await post({ id: ID, jwt: createTestStatusListJwt(2) });
-    expect(res.ok).toBe(false);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Status list already exists" });
     expect(await (await app.request(`/status-lists/${ID}`)).text()).toBe(first);
+  });
+
+  it("PATCH without If-Match returns 428", async () => {
+    await post({ id: ID, jwt: createTestStatusListJwt() });
+    const res = await patch(ID, { jwt: createTestStatusListJwt() });
+    expect(res.status).toBe(428);
+    expect(await res.json()).toEqual({
+      error: "If-Match with the ETag of the status list you read is required",
+    });
+  });
+
+  it("PATCH with a stale ETag returns 412", async () => {
+    await post({ id: ID, jwt: createTestStatusListJwt() });
+    const ok = await patch(
+      ID,
+      { jwt: createTestStatusListJwt() },
+      { "if-match": '"0"' },
+    );
+    expect(ok.status).toBe(200);
+    const stale = await patch(
+      ID,
+      { jwt: createTestStatusListJwt() },
+      { "if-match": '"0"' },
+    );
+    expect(stale.status).toBe(412);
+    expect(await stale.json()).toEqual({
+      error: "Status list has been modified",
+    });
+  });
+
+  it("GET serves the ETag and Cache-Control of a token list", async () => {
+    await post({ id: ID, jwt: createTestStatusListJwt() });
+    const res = await app.request(`/status-lists/${ID}`);
+    expect(res.headers.get("etag")).toBe('"0"');
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 });
