@@ -1,7 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { StatusList } from "@sd-jwt/jwt-status-list";
 import { db, statusListsTable } from "@status-list-server/db";
-import { clearListMetaCache } from "../src/lib/list-meta-cache";
 
 export function encodedListOfBytes(bytes: number): string {
   return `u${gzipSync(Buffer.alloc(bytes)).toString("base64url")}`;
@@ -9,12 +8,23 @@ export function encodedListOfBytes(bytes: number): string {
 
 export const EMPTY_ENCODED_LIST = encodedListOfBytes(131072 / 8);
 
-export async function clearDb({ keepCache = false } = {}) {
+export async function clearDb() {
   await db.delete(statusListsTable);
-  if (!keepCache) {
-    clearListMetaCache();
-  }
 }
+
+/**
+ * Writes a row straight to the database with no stored metadata, like a
+ * row written before the meta column existed.
+ */
+export async function insertLegacyRow(row: {
+  id: string;
+  status_list: string;
+  format: "token" | "bitstring";
+}) {
+  await db.insert(statusListsTable).values(row);
+}
+
+export { getStatusListById as readRow } from "@status-list-server/db";
 
 export function createTestStatusListJwt(
   bitsPerStatus: 1 | 2 | 4 | 8 = 1,

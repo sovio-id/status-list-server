@@ -178,7 +178,10 @@ describe("PATCH /status-lists/:list_id (bitstring)", () => {
 
     const res = await app.request(
       `/status-lists/${TEST_UUID}`,
-      patch({ vc: createTestBitstringCredential() }, { "x-api-key": API_KEY }),
+      patch(
+        { vc: createTestBitstringCredential() },
+        { "x-api-key": API_KEY, "if-match": '"0"' },
+      ),
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: TEST_UUID });
@@ -205,7 +208,7 @@ describe("PATCH /status-lists/:list_id (bitstring)", () => {
             { statusSize: 2, encodedList: encodedListOfBytes(32768) },
           ),
         },
-        { "x-api-key": API_KEY },
+        { "x-api-key": API_KEY, "if-match": '"0"' },
       ),
     );
     expect(res.status).toBe(400);
@@ -225,7 +228,10 @@ describe("PATCH /status-lists/:list_id (bitstring)", () => {
 
     const res = await app.request(
       `/status-lists/${TEST_UUID}`,
-      patch({ jwt: createTestStatusListJwt() }, { "x-api-key": API_KEY }),
+      patch(
+        { jwt: createTestStatusListJwt() },
+        { "x-api-key": API_KEY, "if-match": '"0"' },
+      ),
     );
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
@@ -244,7 +250,10 @@ describe("PATCH /status-lists/:list_id (bitstring)", () => {
 
     const res = await app.request(
       `/status-lists/${TEST_UUID}`,
-      patch({ vc: createTestBitstringCredential() }, { "x-api-key": API_KEY }),
+      patch(
+        { vc: createTestBitstringCredential() },
+        { "x-api-key": API_KEY, "if-match": '"0"' },
+      ),
     );
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({

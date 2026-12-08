@@ -19,8 +19,8 @@ import {
   bitstringListMeta,
   type ListMeta,
   listMetaFor,
-  rememberListMeta,
-} from "../lib/list-meta-cache";
+  serializeListMeta,
+} from "../lib/list-meta";
 import {
   readTokenStatusList,
   tokenCacheControl,
@@ -122,19 +122,13 @@ app.post(
         id: data.id,
         status_list: statusList,
         format: meta.format,
+        meta: serializeListMeta(meta),
       });
     } catch (error) {
       if (isUniqueViolation(error)) {
         return c.json({ error: "Status list already exists" }, 409);
       }
       throw error;
-    }
-
-    if (inserted) {
-      rememberListMeta(
-        { id: data.id, status_list: statusList, ...inserted },
-        meta,
-      );
     }
 
     return c.json({ id: data.id }, 201, {
@@ -176,17 +170,25 @@ app.patch(
       return c.json({ error: "Not found" }, 404);
     }
 
-    // Only a client that sent a matching strong ETag gets a conditional
-    // write. Without If-Match (or with "*") the update is unconditional:
-    // the fields checked below cannot change after creation, so a
-    // concurrent writer cannot invalidate them.
-    let expectedVersion: number | undefined;
-    if (ifMatch.kind === "tags") {
-      if (!ifMatch.versions.includes(row.version)) {
-        return c.json({ error: "Status list has been modified" }, 412);
-      }
-      expectedVersion = row.version;
+    // Clients update a list by reading it, changing some bits and writing the
+    // whole list back. Without the ETag of the version they read, two such
+    // writes would silently overwrite each other and lose a revocation, so
+    // the write must be conditional on that ETag (RFC 6585 section 3). "*"
+    // only says the list exists, which does not prevent a lost update. A
+    // missing list is still 404: there is no ETag to send for it.
+    if (ifMatch.kind !== "tags") {
+      return c.json(
+        {
+          error:
+            "If-Match with the ETag of the status list you read is required",
+        },
+        428,
+      );
     }
+    if (!ifMatch.versions.includes(row.version)) {
+      return c.json({ error: "Status list has been modified" }, 412);
+    }
+    const expectedVersion = row.version;
 
     const payloadFormat: StatusListFormat =
       "jwt" in data ? "token" : "bitstring";
@@ -198,7 +200,7 @@ app.patch(
       );
     }
 
-    const stored = listMetaFor(row);
+    const stored = await listMetaFor(row);
     if (!stored || stored.format !== row.format) {
       return storedListInvalid(c);
     }
@@ -241,14 +243,16 @@ app.patch(
       meta = bitstringListMeta(data.vc.subjects);
     }
 
-    const updated = await updateStatusList(listId, statusList, expectedVersion);
+    const updated = await updateStatusList(
+      listId,
+      statusList,
+      serializeListMeta(meta),
+      expectedVersion,
+    );
     if (!updated) {
-      // Conditional write lost a race, or the row was deleted meanwhile.
-      return expectedVersion === undefined
-        ? c.json({ error: "Not found" }, 404)
-        : c.json({ error: "Status list has been modified" }, 412);
+      // Another write changed the list after it was read above.
+      return c.json({ error: "Status list has been modified" }, 412);
     }
-    rememberListMeta({ id: listId, status_list: statusList, ...updated }, meta);
 
     return c.json({ id: listId }, 200, { ETag: etag(updated.version) });
   },
@@ -268,7 +272,7 @@ app.get("/:list_id", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
-  const meta = listMetaFor(row);
+  const meta = await listMetaFor(row);
   let cacheControl = "no-store";
   if (meta?.format === "bitstring") {
     cacheControl = cacheControlForTtl(meta.ttlMs);

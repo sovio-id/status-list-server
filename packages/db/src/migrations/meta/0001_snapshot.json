@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e807fb20-b46c-463f-98d9-23f28fb63457",
+  "id": "5a5a2397-f51a-472b-8eb9-3e307841435a",
   "prevId": "506c3d47-1490-4c5b-ad37-ad3439f7c49c",
   "tables": {
     "status_lists": {
@@ -29,13 +29,28 @@
           "autoincrement": false,
           "default": "'token'"
         },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "meta": {
+          "name": "meta",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "'\"2026-03-13T06:41:42.596Z\"'"
+          "default": "(unixepoch())"
         },
         "updated_at": {
           "name": "updated_at",
@@ -43,7 +58,7 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "'\"2026-03-13T06:41:42.596Z\"'"
+          "default": "(unixepoch())"
         }
       },
       "indexes": {},

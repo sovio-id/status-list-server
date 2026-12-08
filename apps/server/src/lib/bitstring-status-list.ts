@@ -60,6 +60,11 @@ const statusMessageSchema = z.looseObject({
   message: z.string().min(1),
 });
 
+// statusSize and statusMessages are optional here even for the 'message'
+// purpose: Bitstring Status List v1.0 section 2.1 defines statusSize and
+// statusMessage on the BitstringStatusListEntry of each issued credential,
+// not on the list. When a list does carry them, they are validated and
+// cannot change after creation (see immutableSubjectChange).
 const bitstringCredentialSubjectSchema = z
   .looseObject({
     id: z.string().optional(),
@@ -77,23 +82,6 @@ const bitstringCredentialSubjectSchema = z
         path: ["type"],
         message: "credentialSubject.type must include 'BitstringStatusList'",
       });
-    }
-
-    if (toArray(subject.statusPurpose).includes("message")) {
-      if (subject.statusSize === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["statusSize"],
-          message: "statusSize is required when statusPurpose is 'message'",
-        });
-      }
-      if (subject.statusMessages === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["statusMessages"],
-          message: "statusMessages is required when statusPurpose is 'message'",
-        });
-      }
     }
   });
 

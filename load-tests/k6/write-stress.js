@@ -28,6 +28,21 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+// Updates a list the way a real client does: read it, then write it back
+// with the ETag that was read. The server requires If-Match (428 without
+// it). Concurrent writers can pick the same list, so 412 (someone else
+// wrote first) is an expected outcome, not a failure.
+function patchList(id, body) {
+  const url = `${BASE_URL}/status-lists/${id}`;
+  const current = http.get(url, { tags: { name: "GET before PATCH" } });
+  return http.patch(url, body, {
+    headers: { ...jsonHeaders, "if-match": current.headers.Etag || "" },
+    responseCallback: http.expectedStatuses(200, 412),
+  });
+}
+
+const patched = (r) => r.status === 200 || r.status === 412;
+
 const stage = (fraction) => ({
   target: Math.max(1, Math.round(MAX_RATE * fraction)),
   duration: STAGE,
@@ -71,10 +86,6 @@ export function create() {
 }
 
 export function update() {
-  const res = http.patch(
-    `${BASE_URL}/status-lists/${pick(TOKEN_LIST_IDS)}`,
-    JSON.stringify({ jwt: JWT }),
-    { headers: jsonHeaders },
-  );
-  check(res, { "patch 200": (r) => r.status === 200 });
+  const res = patchList(pick(TOKEN_LIST_IDS), JSON.stringify({ jwt: JWT }));
+  check(res, { "patch 200 or 412": patched });
 }

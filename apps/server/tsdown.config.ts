@@ -1,7 +1,10 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: "./src/index.ts",
+  entry: {
+    index: "./src/index.ts",
+    "backfill-list-meta": "./src/scripts/backfill-list-meta.ts",
+  },
   format: "esm",
   outDir: "./dist",
   clean: true,

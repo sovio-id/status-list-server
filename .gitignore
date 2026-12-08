@@ -51,3 +51,5 @@ temp
 
 # db
 *.db
+*.db-wal
+*.db-shm

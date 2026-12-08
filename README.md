@@ -77,6 +77,8 @@ All write endpoints require the `x-api-key` header with the configured `API_KEY`
 }
 ```
 
+Send the `ETag` you got from `GET` (or from the previous `POST`/`PATCH`) in `If-Match`. Without it, or with `If-Match: *`, the server answers `428 Precondition Required`. If the list changed since you read it, it answers `412 Precondition Failed`: read it again, reapply your change and retry. This stops two concurrent updates from overwriting each other.
+
 `GET /status-lists/:list_id` returns the status list as `application/statuslist+jwt`.
 
 ## Docker
@@ -122,5 +124,6 @@ status-list-server/
 | `bun run db:generate` | Generate Drizzle migration files |
 | `bun run db:migrate` | Run database migrations manually |
 | `bun run db:studio` | Open Drizzle Studio UI |
+| `bun run db:backfill-meta` | Save stored metadata for lists written before it existed, and list any that cannot be read (in Docker: `bun dist/backfill-list-meta.mjs`) |
 | `bun run style:check` | Run Biome linter and formatter check |
 | `bun run style:fix` | Run Biome linter and auto-fix formatting |

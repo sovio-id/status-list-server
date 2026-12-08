@@ -1,12 +1,15 @@
 import { deflateSync } from "node:zlib";
-import { insertStatusList } from "@status-list-server/db";
+import { updateStatusList } from "@status-list-server/db";
 import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/index";
+import { backfillListMeta } from "../src/lib/list-meta";
 import {
   clearDb,
   createTestBitstringCredential,
   createTestStatusListJwt,
   encodedListOfBytes,
+  insertLegacyRow,
+  readRow,
 } from "./helpers";
 
 const TEST_UUID = "00000000-0000-4000-8000-000000000201";
@@ -27,8 +30,30 @@ const request = (
 const create = (body: unknown, headers: Record<string, string> = AUTH) =>
   app.request("/status-lists", request("POST", body, headers));
 
-const update = (body: unknown, headers: Record<string, string> = AUTH) =>
-  app.request(`/status-lists/${TEST_UUID}`, request("PATCH", body, headers));
+const currentEtag = async () =>
+  (await app.request(`/status-lists/${TEST_UUID}`)).headers.get("etag");
+
+// Sends the list's current ETag in If-Match, as a real client does after
+// reading the list, unless the test sets If-Match (or omits it on purpose
+// with `withoutIfMatch`).
+const update = async (
+  body: unknown,
+  headers: Record<string, string> = AUTH,
+) => {
+  const sendsIfMatch = Object.keys(headers).some(
+    (name) => name.toLowerCase() === "if-match",
+  );
+  const etag = sendsIfMatch ? null : await currentEtag();
+  return app.request(
+    `/status-lists/${TEST_UUID}`,
+    request("PATCH", body, etag ? { ...headers, "if-match": etag } : headers),
+  );
+};
+
+const withoutIfMatch = (
+  body: unknown,
+  headers: Record<string, string> = AUTH,
+) => app.request(`/status-lists/${TEST_UUID}`, request("PATCH", body, headers));
 
 const issueMessages = async (res: Response): Promise<string> => {
   const body = (await res.json()) as { error: { message: string }[] };
@@ -120,16 +145,15 @@ describe("bitstring validation", () => {
     expect((await create({ id: TEST_UUID, vc })).status).toBe(201);
   });
 
-  it("requires statusSize and statusMessages for the message purpose", async () => {
-    const missing = createTestBitstringCredential(
+  it("accepts a message list without statusSize or statusMessages", async () => {
+    // Bitstring Status List v1.0 section 2.1 puts them on each credential's
+    // BitstringStatusListEntry, not on the list.
+    const withoutThem = createTestBitstringCredential(
       {},
       { statusPurpose: "message" },
     );
-    const res = await create({ id: TEST_UUID, vc: missing });
-    expect(res.status).toBe(400);
-    const messages = await issueMessages(res);
-    expect(messages).toContain("statusSize is required");
-    expect(messages).toContain("statusMessages is required");
+    expect((await create({ id: TEST_UUID, vc: withoutThem })).status).toBe(201);
+    await clearDb();
 
     const complete = createTestBitstringCredential(
       {},
@@ -171,7 +195,7 @@ describe("bitstring validation", () => {
   });
 
   it("returns 500 instead of skipping checks when the stored list is unreadable", async () => {
-    await insertStatusList({
+    await insertLegacyRow({
       id: TEST_UUID,
       status_list: "not json",
       format: "bitstring",
@@ -196,8 +220,29 @@ describe("If-Match", () => {
     expect(res.status).toBe(412);
   });
 
-  it("accepts *", async () => {
+  it("requires If-Match with 428", async () => {
+    const res = await withoutIfMatch({ vc: vc() });
+    expect(res.status).toBe(428);
+    expect(await res.json()).toEqual({
+      error: "If-Match with the ETag of the status list you read is required",
+    });
+  });
+
+  it("does not accept * in place of the ETag", async () => {
     const res = await update({ vc: vc() }, { ...AUTH, "if-match": "*" });
+    expect(res.status).toBe(428);
+  });
+
+  it("still returns 404 for a missing list without If-Match", async () => {
+    const res = await app.request(
+      "/status-lists/00000000-0000-4000-8000-000000000299",
+      request("PATCH", { vc: vc() }, AUTH),
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("updates with the current ETag and returns the next one", async () => {
+    const res = await update({ vc: vc() }, { ...AUTH, "if-match": '"0"' });
     expect(res.status).toBe(200);
     expect(res.headers.get("etag")).toBe('"1"');
   });
@@ -210,11 +255,10 @@ describe("If-Match", () => {
     expect(res.status).toBe(200);
   });
 
-  it("updates unconditionally when If-Match is absent", async () => {
+  it("rejects a write based on a version that is no longer current", async () => {
     expect((await update({ vc: vc() })).status).toBe(200);
-    const res = await update({ vc: vc() });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("etag")).toBe('"2"');
+    const res = await update({ vc: vc() }, { ...AUTH, "if-match": '"0"' });
+    expect(res.status).toBe(412);
   });
 });
 
@@ -254,11 +298,27 @@ describe("GET caching", () => {
   });
 });
 
-describe("stored metadata cache", () => {
-  const cacheControl = async () =>
-    (await app.request(`/status-lists/${TEST_UUID}`)).headers.get(
-      "cache-control",
-    );
+describe("stored metadata", () => {
+  const get = () => app.request(`/status-lists/${TEST_UUID}`);
+  const cacheControl = async () => (await get()).headers.get("cache-control");
+
+  it("is saved with the list on POST and PATCH", async () => {
+    await create({
+      id: TEST_UUID,
+      jwt: tokenListOfBytes(16384, { ttl: 600 }),
+    });
+    expect(JSON.parse((await readRow(TEST_UUID))?.meta ?? "null")).toEqual({
+      format: "token",
+      bits: 1,
+      entries: 131072,
+      ttl: 600,
+    });
+
+    await update({ jwt: tokenListOfBytes(16384, { ttl: 60 }) });
+    expect(
+      JSON.parse((await readRow(TEST_UUID))?.meta ?? "null"),
+    ).toMatchObject({ ttl: 60 });
+  });
 
   it("picks up a new ttl after an update", async () => {
     await create({
@@ -271,30 +331,139 @@ describe("stored metadata cache", () => {
     expect(await cacheControl()).toBe("public, max-age=60");
   });
 
-  it("does not serve stale metadata for a row recreated out of band", async () => {
+  it("is read on GET without decoding the list", async () => {
     await create({
       id: TEST_UUID,
       vc: createTestBitstringCredential({}, { ttl: 300000 }),
     });
-    expect(await cacheControl()).toBe("public, max-age=300");
+    // A payload that cannot be decoded: GET can only get the ttl from meta.
+    const row = await readRow(TEST_UUID);
+    await updateStatusList(TEST_UUID, "not json", row?.meta ?? "");
 
-    // Same id, back at version 0, written directly to the database.
-    await clearDb({ keepCache: true });
-    await insertStatusList({
-      id: TEST_UUID,
-      status_list: JSON.stringify(createTestBitstringCredential()),
-      format: "bitstring",
-    });
-    expect(await cacheControl()).toBe("no-store");
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
   });
 
-  it("still enforces immutable fields when metadata comes from the cache", async () => {
+  it("is read on PATCH to enforce immutable fields", async () => {
     await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
-    await app.request(`/status-lists/${TEST_UUID}`);
     const res = await update({
       vc: createTestBitstringCredential({}, { statusPurpose: "suspension" }),
     });
     expect(res.status).toBe(400);
+  });
+
+  it("is worked out and saved on the first GET of a row written before it existed", async () => {
+    await insertLegacyRow({
+      id: TEST_UUID,
+      status_list: tokenListOfBytes(16384, { ttl: 600 }),
+      format: "token",
+    });
+
+    const res = await get();
+    expect(res.headers.get("cache-control")).toBe("public, max-age=600");
+    // Saving metadata does not change the list, so the ETag stays.
+    expect(res.headers.get("etag")).toBe('"0"');
+
+    const row = await readRow(TEST_UUID);
+    expect(row?.version).toBe(0);
+    expect(JSON.parse(row?.meta ?? "null")).toMatchObject({
+      format: "token",
+      entries: 131072,
+    });
+  });
+
+  it("is worked out on PATCH of a row written before it existed", async () => {
+    await insertLegacyRow({
+      id: TEST_UUID,
+      status_list: tokenListOfBytes(16384),
+      format: "token",
+    });
+
+    const shorter = await update({ jwt: tokenListOfBytes(8192) });
+    expect(shorter.status).toBe(400);
+
+    const res = await update({ jwt: tokenListOfBytes(16384) });
+    expect(res.status).toBe(200);
+  });
+
+  it("is ignored when it does not match the row's format", async () => {
+    await create({ id: TEST_UUID, jwt: tokenListOfBytes(16384, { ttl: 600 }) });
+    const row = await readRow(TEST_UUID);
+    await updateStatusList(
+      TEST_UUID,
+      row?.status_list ?? "",
+      JSON.stringify({ format: "bitstring" }),
+    );
+
+    expect(await cacheControl()).toBe("public, max-age=600");
+  });
+});
+
+describe("rows that cannot be read", () => {
+  // A token list from before the decompression limit existed.
+  const oversized = () =>
+    insertLegacyRow({
+      id: TEST_UUID,
+      status_list: tokenListOfBytes(MIB + 1, { ttl: 600 }),
+      format: "token",
+    });
+
+  it("are still served on GET, without caching", async () => {
+    await oversized();
+    const res = await app.request(`/status-lists/${TEST_UUID}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect((await readRow(TEST_UUID))?.meta).toBeNull();
+  });
+
+  it("fail PATCH with 500 rather than skipping the immutability checks", async () => {
+    await oversized();
+    const res = await update({ jwt: tokenListOfBytes(16384) });
+    expect(res.status).toBe(500);
+  });
+});
+
+describe("backfillListMeta", () => {
+  const ids = [1, 2, 3, 4].map(
+    (n) => `00000000-0000-4000-8000-00000000030${n}`,
+  );
+
+  it("saves metadata for legacy rows and reports the unreadable ones", async () => {
+    await insertLegacyRow({
+      id: ids[0] as string,
+      status_list: tokenListOfBytes(16384),
+      format: "token",
+    });
+    await insertLegacyRow({
+      id: ids[1] as string,
+      status_list: JSON.stringify(createTestBitstringCredential()),
+      format: "bitstring",
+    });
+    await insertLegacyRow({
+      id: ids[2] as string,
+      status_list: tokenListOfBytes(MIB + 1),
+      format: "token",
+    });
+    // Written through the API: already has metadata, left alone.
+    await app.request(
+      "/status-lists",
+      request("POST", { id: ids[3], jwt: tokenListOfBytes(16384) }, AUTH),
+    );
+
+    // A batch size of 1 also checks that paging moves past unreadable rows.
+    const result = await backfillListMeta(1);
+
+    expect(result).toEqual({
+      updated: 2,
+      unreadable: [{ id: ids[2], format: "token" }],
+    });
+    expect((await readRow(ids[0] as string))?.meta).not.toBeNull();
+    expect(
+      JSON.parse((await readRow(ids[1] as string))?.meta ?? "null"),
+    ).toMatchObject({ format: "bitstring", ttlMs: null });
+    expect((await readRow(ids[2] as string))?.meta).toBeNull();
+    expect((await backfillListMeta()).updated).toBe(0);
   });
 });
 
@@ -377,8 +546,8 @@ describe("list length cannot change", () => {
 
   it("checks the length of a list read back from the database", async () => {
     await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
-    await clearDb({ keepCache: false });
-    await insertStatusList({
+    await clearDb();
+    await insertLegacyRow({
       id: TEST_UUID,
       status_list: JSON.stringify(createTestBitstringCredential()),
       format: "bitstring",
