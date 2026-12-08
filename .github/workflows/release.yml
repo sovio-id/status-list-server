@@ -135,7 +135,8 @@ jobs:
           tags=(--tag "${GHCR_IMAGE}:${TAG}" --tag "${GHCR_IMAGE}:${TAG#v}")
           # Read the tag list from the remote. actions/checkout with fetch-tags fails on a tag-triggered run
           # ("Cannot fetch both <sha> and refs/tags/<tag>").
-          highest="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'v*' | sed 's#.*refs/tags/##' | grep -v -e '-' | sort -V | tail -n1)"
+          # grep exits 1 when no stable tag exists yet (the first release is a pre-release), which pipefail would turn into a failure.
+          highest="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'v*' | sed 's#.*refs/tags/##' | { grep -v -e '-' || true; } | sort -V | tail -n1)"
           if [[ "${TAG}" != *-* && "${TAG}" == "${highest}" ]]; then
             tags+=(--tag "${GHCR_IMAGE}:latest")
           else
