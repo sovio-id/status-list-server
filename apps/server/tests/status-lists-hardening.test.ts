@@ -117,12 +117,11 @@ describe("decompression limits", () => {
   });
 
   it("stops reading an oversized body sent without Content-Length", async () => {
-    // Hono cuts the stream at the cap and, since hono 5, answers with the
-    // bodyLimit onError response (hono 4 let the JSON validator fail first
-    // with a 400 "Malformed JSON").
+    // Hono cuts the stream at the cap; the JSON validator then fails first.
+    // The route keeps this hono 4 response on hono 5.
     const res = await create(oversizedBody);
-    expect(res.status).toBe(413);
-    expect(await res.json()).toEqual({ error: "Request body too large" });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe("Malformed JSON in request body");
   });
 });
 

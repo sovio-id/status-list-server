@@ -195,22 +195,59 @@ describe("zod validation error shapes", () => {
     });
   });
 
-  it("unknown body fields are rejected with the closest branch's issue", async () => {
-    // zod >= 4.5 reports only the best-matching union branch here; zod 4.4
-    // and earlier wrapped it in an invalid_union with both branches.
+  it("unknown body fields are rejected with an invalid_union of every branch", async () => {
+    // zod >= 4.5 would report only the closest branch here; the route keeps
+    // the zod 4.4 shape. Compared as text so key order stays byte-identical.
     const jwt = createTestStatusListJwt();
     const res = await post({ id: ID, jwt, extra: true });
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: [
-        {
-          code: "unrecognized_keys",
-          keys: ["extra"],
-          path: [],
-          message: 'Unrecognized key: "extra"',
-        },
-      ],
-    });
+    expect(await res.text()).toBe(
+      JSON.stringify({
+        error: [
+          {
+            code: "invalid_union",
+            errors: [
+              [
+                {
+                  code: "unrecognized_keys",
+                  keys: ["extra"],
+                  path: [],
+                  message: 'Unrecognized key: "extra"',
+                },
+              ],
+              [
+                {
+                  expected: "object",
+                  code: "invalid_type",
+                  path: ["vc"],
+                  message: "Invalid input: expected object, received undefined",
+                },
+                {
+                  code: "unrecognized_keys",
+                  keys: ["jwt", "extra"],
+                  path: [],
+                  message: 'Unrecognized keys: "jwt", "extra"',
+                },
+              ],
+            ],
+            path: [],
+            message: "Invalid input",
+          },
+        ],
+      }),
+    );
+  });
+
+  it("unknown update fields are rejected with an invalid_union of every branch", async () => {
+    const jwt = createTestStatusListJwt();
+    const res = await patch(ID, { jwt, extra: true }, { "if-match": '"0"' });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as {
+      error: { code: string; errors: unknown[] }[];
+    };
+    expect(body.error).toHaveLength(1);
+    expect(body.error[0]?.code).toBe("invalid_union");
+    expect(body.error[0]?.errors).toHaveLength(2);
   });
 });
 
