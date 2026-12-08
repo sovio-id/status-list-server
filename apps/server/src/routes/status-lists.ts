@@ -12,12 +12,19 @@ import {
   bitstringStatusListCredentialSchema,
   cacheControlForTtl,
   immutableSubjectChange,
-  readSubjectMeta,
 } from "../lib/bitstring-status-list";
-import { etag, parseIfMatch } from "../lib/if-match";
+import { etag, ifNoneMatchMatches, parseIfMatch } from "../lib/if-match";
 import { MAX_REQUEST_BODY_BYTES } from "../lib/limits";
-import { listMetaFor } from "../lib/list-meta-cache";
-import { validateTokenStatusListJwt } from "../lib/token-status-list";
+import {
+  bitstringListMeta,
+  type ListMeta,
+  listMetaFor,
+  rememberListMeta,
+} from "../lib/list-meta-cache";
+import {
+  readTokenStatusList,
+  tokenCacheControl,
+} from "../lib/token-status-list";
 import { apiKeyAuth } from "../middleware/api-key";
 
 const app = new Hono();
@@ -95,20 +102,27 @@ app.post(
   async (c) => {
     const data = c.req.valid("json");
 
-    if ("jwt" in data && validateTokenStatusListJwt(data.jwt) === undefined) {
-      return c.json({ error: "Invalid status list JWT" }, 400);
+    let meta: ListMeta;
+    let statusList: string;
+    if ("jwt" in data) {
+      const token = readTokenStatusList(data.jwt);
+      if (token === undefined) {
+        return c.json({ error: "Invalid status list JWT" }, 400);
+      }
+      meta = { format: "token", ...token };
+      statusList = data.jwt;
+    } else {
+      meta = bitstringListMeta(data.vc.subjects);
+      statusList = JSON.stringify(data.vc.credential);
     }
 
+    let inserted: Awaited<ReturnType<typeof insertStatusList>>;
     try {
-      await insertStatusList(
-        "jwt" in data
-          ? { id: data.id, status_list: data.jwt, format: "token" }
-          : {
-              id: data.id,
-              status_list: JSON.stringify(data.vc),
-              format: "bitstring",
-            },
-      );
+      inserted = await insertStatusList({
+        id: data.id,
+        status_list: statusList,
+        format: meta.format,
+      });
     } catch (error) {
       if (isUniqueViolation(error)) {
         return c.json({ error: "Status list already exists" }, 409);
@@ -116,8 +130,15 @@ app.post(
       throw error;
     }
 
+    if (inserted) {
+      rememberListMeta(
+        { id: data.id, status_list: statusList, ...inserted },
+        meta,
+      );
+    }
+
     return c.json({ id: data.id }, 201, {
-      ETag: etag(0),
+      ETag: etag(inserted?.version ?? 0),
       Location: `${c.req.path.replace(/\/$/, "")}/${data.id}`,
     });
   },
@@ -183,33 +204,41 @@ app.patch(
     }
 
     let statusList: string;
+    let meta: ListMeta;
 
     if ("jwt" in data) {
-      const newBits = validateTokenStatusListJwt(data.jwt);
-      if (newBits === undefined) {
+      const token = readTokenStatusList(data.jwt);
+      if (token === undefined) {
         return c.json({ error: "Invalid status list JWT" }, 400);
       }
 
-      if (stored.format !== "token" || stored.bits !== newBits) {
+      if (stored.format !== "token" || stored.bits !== token.bits) {
         return c.json({ error: "bits cannot be changed after creation" }, 400);
+      }
+      // Issued tokens point into the list by index: a shorter list would
+      // leave them out of range.
+      if (stored.entries !== token.entries) {
+        return c.json(
+          {
+            error: "number of entries in lst cannot be changed after creation",
+          },
+          400,
+        );
       }
 
       statusList = data.jwt;
+      meta = { format: "token", ...token };
     } else {
-      const incoming = readSubjectMeta(data.vc);
-      if (!incoming) {
-        return c.json({ error: "Invalid credentialSubject" }, 400);
-      }
-
       const change =
         stored.format === "bitstring"
-          ? immutableSubjectChange(stored.subjects, incoming)
+          ? immutableSubjectChange(stored.subjects, data.vc.subjects)
           : "Payload format does not match stored format";
       if (change) {
         return c.json({ error: change }, 400);
       }
 
-      statusList = JSON.stringify(data.vc);
+      statusList = JSON.stringify(data.vc.credential);
+      meta = bitstringListMeta(data.vc.subjects);
     }
 
     const updated = await updateStatusList(listId, statusList, expectedVersion);
@@ -219,6 +248,7 @@ app.patch(
         ? c.json({ error: "Not found" }, 404)
         : c.json({ error: "Status list has been modified" }, 412);
     }
+    rememberListMeta({ id: listId, status_list: statusList, ...updated }, meta);
 
     return c.json({ id: listId }, 200, { ETag: etag(updated.version) });
   },
@@ -238,21 +268,29 @@ app.get("/:list_id", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
-  if (row.format === "bitstring") {
-    const meta = listMetaFor(row);
-    return c.body(row.status_list, 200, {
-      "Content-Type": BITSTRING_CONTENT_TYPE,
-      "Cache-Control": cacheControlForTtl(
-        meta?.format === "bitstring" ? meta.ttlMs : null,
-      ),
-      ETag: etag(row.version),
-    });
+  const meta = listMetaFor(row);
+  let cacheControl = "no-store";
+  if (meta?.format === "bitstring") {
+    cacheControl = cacheControlForTtl(meta.ttlMs);
+  } else if (meta?.format === "token") {
+    cacheControl = tokenCacheControl(meta);
   }
 
-  return c.text(row.status_list, 200, {
-    "Content-Type": TOKEN_CONTENT_TYPE,
-    "Cache-Control": "no-store",
+  const headers = {
+    "Cache-Control": cacheControl,
     ETag: etag(row.version),
+  };
+
+  // A verifier whose cached copy is still current gets 304 without the body
+  // (RFC 9110 section 15.4.5), so a refresh after max-age costs no download.
+  if (ifNoneMatchMatches(c.req.header("if-none-match"), row.version)) {
+    return c.body(null, 304, headers);
+  }
+
+  return c.body(row.status_list, 200, {
+    ...headers,
+    "Content-Type":
+      row.format === "bitstring" ? BITSTRING_CONTENT_TYPE : TOKEN_CONTENT_TYPE,
   });
 });
 

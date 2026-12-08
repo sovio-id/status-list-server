@@ -97,11 +97,12 @@ bash load-tests/run.sh --dataset medium --clean
 | `--concurrency` | `100` | oha concurrent connections |
 | `--max-rate` | `500` | peak write-stress req/sec |
 | `--stage-duration` | `1m` | write-stress ramp stage duration |
+| `--step-duration` | `30s` | read-sweep duration of each QPS step |
 | `--read-qps` | `5000` | soak read target QPS |
 | `--soak-write-rate` | `10` | soak write req/sec |
 | `--qps-steps` | `1000 2500 5000 7500 10000` | read-sweep QPS steps |
 | `--port` | `3100` | server port |
-| `--clean` | off | remove `.run/` after the run |
+| `--clean` | off | remove the database, logs and seed data after the run; `.run/results/` is kept |
 
 ## Docker harness
 

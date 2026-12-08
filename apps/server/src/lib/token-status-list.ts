@@ -3,9 +3,31 @@ import { MAX_DECOMPRESSED_LIST_BYTES, MAX_ENCODED_LIST_CHARS } from "./limits";
 
 const ALLOWED_BITS = new Set([1, 2, 4, 8]);
 
-type TokenStatusListClaim = { bits: number; lst: string };
+/**
+ * What the server needs from a Status List Token: `bits` and the number of
+ * entries cannot change after creation; `ttl` and `exp` (seconds) say how
+ * long the token may be cached.
+ */
+export type TokenListMeta = {
+  bits: number;
+  entries: number;
+  ttl?: number;
+  exp?: number;
+};
 
-const readStatusListClaim = (jwt: string): TokenStatusListClaim | undefined => {
+type TokenStatusListClaims = {
+  bits: number;
+  lst: string;
+  ttl?: number;
+  exp?: number;
+};
+
+const positiveNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+
+const readClaims = (jwt: string): TokenStatusListClaims | undefined => {
   const parts = jwt.split(".");
   if (parts.length !== 3 || !parts[1]) {
     return undefined;
@@ -22,7 +44,15 @@ const readStatusListClaim = (jwt: string): TokenStatusListClaim | undefined => {
     return undefined;
   }
 
-  const claim = (payload as { status_list?: unknown }).status_list;
+  const {
+    status_list: claim,
+    ttl,
+    exp,
+  } = payload as {
+    status_list?: unknown;
+    ttl?: unknown;
+    exp?: unknown;
+  };
   if (typeof claim !== "object" || claim === null) {
     return undefined;
   }
@@ -37,34 +67,60 @@ const readStatusListClaim = (jwt: string): TokenStatusListClaim | undefined => {
     return undefined;
   }
 
-  return { bits, lst };
+  return { bits, lst, ttl: positiveNumber(ttl), exp: positiveNumber(exp) };
 };
 
 /**
- * Returns `bits` from a status list JWT without decompressing the list.
- * Use for rows that were already validated when they were stored.
+ * Reads a Status List Token and decodes its list. The list is inflated with
+ * a hard output cap, so a compression bomb is rejected instead of being
+ * expanded in memory. The signature is not checked here. Returns undefined
+ * when the token or its list is malformed.
  */
-export const readTokenStatusListBits = (jwt: string): number | undefined =>
-  readStatusListClaim(jwt)?.bits;
-
-/**
- * Validates a status list JWT supplied by a client and returns its `bits`.
- * The list is inflated with a hard output cap, so a compression bomb is
- * rejected instead of being expanded in memory. The signature is not
- * checked here.
- */
-export const validateTokenStatusListJwt = (jwt: string): number | undefined => {
-  const claim = readStatusListClaim(jwt);
-  if (!claim || claim.lst.length > MAX_ENCODED_LIST_CHARS) {
+export const readTokenStatusList = (jwt: string): TokenListMeta | undefined => {
+  const claims = readClaims(jwt);
+  if (!claims || claims.lst.length > MAX_ENCODED_LIST_CHARS) {
     return undefined;
   }
 
+  let raw: Buffer;
   try {
-    const raw = inflateSync(Buffer.from(claim.lst, "base64url"), {
+    raw = inflateSync(Buffer.from(claims.lst, "base64url"), {
       maxOutputLength: MAX_DECOMPRESSED_LIST_BYTES,
     });
-    return raw.length > 0 ? claim.bits : undefined;
   } catch {
     return undefined;
   }
+  if (raw.length === 0) {
+    return undefined;
+  }
+
+  return {
+    bits: claims.bits,
+    entries: (raw.length * 8) / claims.bits,
+    ttl: claims.ttl,
+    exp: claims.exp,
+  };
+};
+
+/**
+ * Cache-Control value for a Status List Token: cacheable for its `ttl`
+ * claim, in seconds (draft-ietf-oauth-status-list), but never past `exp`. Without
+ * either claim, or once the token has expired, the response is not cached.
+ */
+export const tokenCacheControl = (
+  meta: Pick<TokenListMeta, "ttl" | "exp">,
+  nowSeconds: number = Date.now() / 1000,
+): string => {
+  const lifetimes: number[] = [];
+  if (meta.ttl !== undefined) {
+    lifetimes.push(meta.ttl);
+  }
+  if (meta.exp !== undefined) {
+    lifetimes.push(meta.exp - nowSeconds);
+  }
+
+  const maxAge = Math.floor(Math.min(...lifetimes));
+  return lifetimes.length === 0 || maxAge <= 0
+    ? "no-store"
+    : `public, max-age=${maxAge}`;
 };

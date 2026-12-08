@@ -19,3 +19,18 @@ export const MAX_DECOMPRESSED_LIST_BYTES = 1024 * 1024;
 export const MAX_ENCODED_LIST_CHARS = Math.ceil(
   (MAX_REQUEST_BODY_BYTES * 4) / 3,
 );
+
+/**
+ * Upper bound for the number of credentialSubject entries in one
+ * BitstringStatusListCredential. One subject can carry several purposes,
+ * so real lists use one or two.
+ */
+export const MAX_CREDENTIAL_SUBJECTS = 8;
+
+/**
+ * Upper bound for the bytes decompressed while handling one request, summed
+ * over every list it carries. Each list is also capped at
+ * MAX_DECOMPRESSED_LIST_BYTES, so this limits how much inflating one
+ * request can make the server do on the event loop.
+ */
+export const MAX_DECOMPRESSED_REQUEST_BYTES = 4 * 1024 * 1024;

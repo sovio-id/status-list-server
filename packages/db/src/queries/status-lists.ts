@@ -11,11 +11,19 @@ export type NewStatusList = {
 };
 
 export async function insertStatusList(data: NewStatusList) {
-  await db.insert(statusListsTable).values({
-    id: data.id,
-    status_list: data.status_list,
-    format: data.format,
-  });
+  const rows = await db
+    .insert(statusListsTable)
+    .values({
+      id: data.id,
+      status_list: data.status_list,
+      format: data.format,
+    })
+    .returning({
+      version: statusListsTable.version,
+      created_at: statusListsTable.created_at,
+    });
+
+  return rows[0];
 }
 
 export async function getStatusListById(id: string) {
@@ -55,7 +63,10 @@ export async function updateStatusList(
       version: sql`${statusListsTable.version} + 1`,
     })
     .where(where)
-    .returning({ version: statusListsTable.version });
+    .returning({
+      version: statusListsTable.version,
+      created_at: statusListsTable.created_at,
+    });
 
   return rows[0];
 }

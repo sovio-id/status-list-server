@@ -35,13 +35,23 @@ const issueMessages = async (res: Response): Promise<string> => {
   return body.error.map((issue) => issue.message).join("\n");
 };
 
-const jwtWithList = (lst: string, bits = 1) => {
+const jwtWithList = (lst: string, bits = 1, claims: object = {}) => {
   const encode = (obj: object) =>
     Buffer.from(JSON.stringify(obj)).toString("base64url");
   return `${encode({ alg: "ES256", typ: "statuslist+jwt" })}.${encode({
     status_list: { bits, lst },
+    ...claims,
   })}.sig`;
 };
+
+const tokenListOfBytes = (bytes: number, claims: object = {}) =>
+  jwtWithList(
+    deflateSync(Buffer.alloc(bytes)).toString("base64url"),
+    1,
+    claims,
+  );
+
+const MIB = 1024 * 1024;
 
 beforeEach(async () => {
   await clearDb();
@@ -285,5 +295,236 @@ describe("stored metadata cache", () => {
       vc: createTestBitstringCredential({}, { statusPurpose: "suspension" }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("subject limits", () => {
+  const subject = (bytes: number) =>
+    createTestBitstringCredential(
+      {},
+      { encodedList: encodedListOfBytes(bytes) },
+    ).credentialSubject;
+
+  it("rejects more credentialSubject entries than the limit", async () => {
+    const vc = {
+      ...createTestBitstringCredential(),
+      credentialSubject: Array.from({ length: 9 }, () => subject(16384)),
+    };
+    const res = await create({ id: TEST_UUID, vc });
+    expect(res.status).toBe(400);
+  });
+
+  it("caps the bytes decompressed across all subjects of one request", async () => {
+    const vc = {
+      ...createTestBitstringCredential(),
+      credentialSubject: Array.from({ length: 5 }, () => subject(MIB)),
+    };
+    const res = await create({ id: TEST_UUID, vc });
+    expect(res.status).toBe(400);
+    expect(await issueMessages(res)).toContain("in total");
+  });
+
+  it("accepts several subjects within the total", async () => {
+    const vc = {
+      ...createTestBitstringCredential(),
+      credentialSubject: Array.from({ length: 4 }, () => subject(MIB)),
+    };
+    expect((await create({ id: TEST_UUID, vc })).status).toBe(201);
+  });
+});
+
+describe("list length cannot change", () => {
+  it("rejects a bitstring PATCH with a shorter list", async () => {
+    await create({
+      id: TEST_UUID,
+      vc: createTestBitstringCredential(
+        {},
+        { encodedList: encodedListOfBytes(32768) },
+      ),
+    });
+    const res = await update({ vc: createTestBitstringCredential() });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error:
+        "number of entries in encodedList cannot be changed after creation",
+    });
+  });
+
+  it("rejects a bitstring PATCH with a longer list", async () => {
+    await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
+    const res = await update({
+      vc: createTestBitstringCredential(
+        {},
+        { encodedList: encodedListOfBytes(32768) },
+      ),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("checks the length against a list this process updated", async () => {
+    await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
+    expect((await update({ vc: createTestBitstringCredential() })).status).toBe(
+      200,
+    );
+    const res = await update({
+      vc: createTestBitstringCredential(
+        {},
+        { encodedList: encodedListOfBytes(32768) },
+      ),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("checks the length of a list read back from the database", async () => {
+    await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
+    await clearDb({ keepCache: false });
+    await insertStatusList({
+      id: TEST_UUID,
+      status_list: JSON.stringify(createTestBitstringCredential()),
+      format: "bitstring",
+    });
+    const res = await update({
+      vc: createTestBitstringCredential(
+        {},
+        { encodedList: encodedListOfBytes(32768) },
+      ),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects a PATCH that changes statusMessages", async () => {
+    const messages = (second: string) => ({
+      statusPurpose: "message",
+      statusSize: 2,
+      encodedList: encodedListOfBytes(32768),
+      statusMessages: [
+        { status: "0x0", message: "valid" },
+        { status: "0x1", message: second },
+      ],
+    });
+    await create({
+      id: TEST_UUID,
+      vc: createTestBitstringCredential({}, messages("suspended")),
+    });
+
+    const same = await update({
+      vc: createTestBitstringCredential({}, messages("suspended")),
+    });
+    expect(same.status).toBe(200);
+
+    const res = await update({
+      vc: createTestBitstringCredential({}, messages("revoked")),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "statusMessages cannot be changed after creation",
+    });
+  });
+
+  it("rejects a token PATCH with a different number of entries", async () => {
+    await create({ id: TEST_UUID, jwt: tokenListOfBytes(1024) });
+    expect((await update({ jwt: tokenListOfBytes(1024) })).status).toBe(200);
+
+    const res = await update({ jwt: tokenListOfBytes(512) });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "number of entries in lst cannot be changed after creation",
+    });
+  });
+});
+
+describe("If-Match parsing", () => {
+  beforeEach(async () => {
+    await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
+  });
+
+  const withIfMatch = (value: string) =>
+    update(
+      { vc: createTestBitstringCredential() },
+      { ...AUTH, "if-match": value },
+    );
+
+  it("treats a comma inside a tag as part of the tag", async () => {
+    expect((await withIfMatch('"a,b"')).status).toBe(412);
+    expect((await withIfMatch('"a,b", "0"')).status).toBe(200);
+  });
+
+  it("allows empty list elements", async () => {
+    expect((await withIfMatch(' , "1",, ')).status).toBe(412);
+  });
+
+  it("rejects tags that are not separated by commas", async () => {
+    expect((await withIfMatch('"0" "1"')).status).toBe(400);
+  });
+});
+
+describe("GET conditional requests", () => {
+  const get = (headers: Record<string, string> = {}) =>
+    app.request(`/status-lists/${TEST_UUID}`, { headers });
+
+  it("answers 304 when If-None-Match matches the current version", async () => {
+    await create({
+      id: TEST_UUID,
+      vc: createTestBitstringCredential({}, { ttl: 300000 }),
+    });
+    const res = await get({ "if-none-match": '"0"' });
+    expect(res.status).toBe(304);
+    expect(res.headers.get("etag")).toBe('"0"');
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(await res.text()).toBe("");
+  });
+
+  it("uses weak comparison for If-None-Match", async () => {
+    await create({ id: TEST_UUID, jwt: createTestStatusListJwt() });
+    expect((await get({ "if-none-match": 'W/"0"' })).status).toBe(304);
+  });
+
+  it("sends the list when the cached version is stale", async () => {
+    await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
+    await update({ vc: createTestBitstringCredential() });
+    const res = await get({ "if-none-match": '"0"' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("etag")).toBe('"1"');
+  });
+
+  it("ignores a malformed If-None-Match", async () => {
+    await create({ id: TEST_UUID, vc: createTestBitstringCredential() });
+    expect((await get({ "if-none-match": "nope" })).status).toBe(200);
+  });
+});
+
+describe("token list caching", () => {
+  const cacheControl = async () =>
+    (await app.request(`/status-lists/${TEST_UUID}`)).headers.get(
+      "cache-control",
+    );
+  const now = () => Math.floor(Date.now() / 1000);
+
+  it("uses ttl (seconds) as max-age", async () => {
+    await create({ id: TEST_UUID, jwt: tokenListOfBytes(16, { ttl: 600 }) });
+    expect(await cacheControl()).toBe("public, max-age=600");
+  });
+
+  it("never caches past exp", async () => {
+    await create({
+      id: TEST_UUID,
+      jwt: tokenListOfBytes(16, { ttl: 3600, exp: now() + 100 }),
+    });
+    const maxAge = Number((await cacheControl())?.split("max-age=")[1]);
+    expect(maxAge).toBeGreaterThan(90);
+    expect(maxAge).toBeLessThanOrEqual(100);
+  });
+
+  it("uses no-store for an expired token", async () => {
+    await create({
+      id: TEST_UUID,
+      jwt: tokenListOfBytes(16, { ttl: 3600, exp: now() - 1 }),
+    });
+    expect(await cacheControl()).toBe("no-store");
+  });
+
+  it("uses no-store without ttl or exp", async () => {
+    await create({ id: TEST_UUID, jwt: tokenListOfBytes(16) });
+    expect(await cacheControl()).toBe("no-store");
   });
 });

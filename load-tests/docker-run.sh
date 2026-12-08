@@ -19,6 +19,7 @@ DATASET="small"
 SEED_CONCURRENCY="50"
 MAX_RATE="500"
 STAGE_DURATION="1m"
+STEP_DURATION="30s"
 READ_QPS="5000"
 SOAK_WRITE_RATE="10"
 QPS_STEPS="1000 2500 5000 7500 10000"
@@ -44,6 +45,7 @@ Options:
   --concurrency <n>         oha concurrent connections (default: 100)
   --max-rate <n>            Peak write-stress req/sec (default: 500)
   --stage-duration <dur>    Write-stress ramp stage duration (default: 1m)
+  --step-duration <dur>     Read-sweep duration of each QPS step (default: 30s)
   --read-qps <n>            Soak read target QPS (default: 5000)
   --soak-write-rate <n>     Soak write req/sec (default: 10)
   --qps-steps "<list>"      Read-sweep QPS steps (default: "1000 2500 5000 7500 10000")
@@ -63,6 +65,7 @@ while [[ $# -gt 0 ]]; do
     --concurrency) CONC="$2"; CONC_SET="true"; shift 2 ;;
     --max-rate) MAX_RATE="$2"; shift 2 ;;
     --stage-duration) STAGE_DURATION="$2"; shift 2 ;;
+    --step-duration) STEP_DURATION="$2"; shift 2 ;;
     --read-qps) READ_QPS="$2"; shift 2 ;;
     --soak-write-rate) SOAK_WRITE_RATE="$2"; shift 2 ;;
     --qps-steps) QPS_STEPS="$2"; shift 2 ;;
@@ -132,7 +135,7 @@ run_mixed_oha() {
 
 run_read_sweep() {
   MODE=docker LIST_ID="$LIST_ID" RESULTS_DIR="$RESULTS_DIR" \
-    COMPOSE_FILE="$COMPOSE_FILE" STEP_DURATION="$DURATION" CONCURRENCY="$CONC" \
+    COMPOSE_FILE="$COMPOSE_FILE" STEP_DURATION="$STEP_DURATION" CONCURRENCY="$CONC" \
     QPS_STEPS="$QPS_STEPS" bash "$SCRIPT_DIR/scenarios/read-sweep.sh"
 }
 
@@ -169,16 +172,29 @@ dc run --rm seed
 
 LIST_ID="$(read_list_id)"
 
-case "$SCENARIO" in
-  mixed) run_mixed_k6; run_mixed_oha ;;
-  mixed-k6) run_mixed_k6 ;;
-  mixed-oha) run_mixed_oha ;;
-  read-sweep) run_read_sweep ;;
-  write-stress) run_write_stress ;;
-  soak) run_soak ;;
-  all) run_read_sweep; run_write_stress; run_soak ;;
-esac
+# A failed scenario (for example a k6 threshold) still gets a report, and
+# the script then exits with the scenario's status.
+set +e
+(
+  set -e
+  case "$SCENARIO" in
+    mixed) run_mixed_k6; run_mixed_oha ;;
+    mixed-k6) run_mixed_k6 ;;
+    mixed-oha) run_mixed_oha ;;
+    read-sweep) run_read_sweep ;;
+    write-stress) run_write_stress ;;
+    soak) run_soak ;;
+    all) run_read_sweep; run_write_stress; run_soak ;;
+  esac
+)
+status=$?
+set -e
 
-bun run "$SCRIPT_DIR/scripts/report.ts" "$RESULTS_DIR"
+bun run "$SCRIPT_DIR/scripts/report.ts" "$RESULTS_DIR" || true
+
+if [[ "$status" -ne 0 ]]; then
+  echo "==> Scenario failed (exit $status). Results in $RESULTS_DIR" >&2
+  exit "$status"
+fi
 
 echo "==> Done. Results in $RESULTS_DIR"
