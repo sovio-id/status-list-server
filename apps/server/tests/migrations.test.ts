@@ -2,13 +2,14 @@
  * Checks that the drizzle migrations build the expected schema from an empty
  * database, and that running them again on an existing database is a no-op.
  */
+
+import { afterAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { db } from "@status-list-server/db";
-import { afterAll, describe, expect, it } from "vitest";
 
 const EXPECTED_COLUMNS = [
   { name: "id", type: "TEXT", notnull: 1, pk: 1 },

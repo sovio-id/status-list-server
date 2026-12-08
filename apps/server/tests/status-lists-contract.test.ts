@@ -4,8 +4,9 @@
  * Hono itself. They exist so dependency upgrades (zod, hono,
  * @sd-jwt/jwt-status-list, drizzle, libsql) cannot silently change the API.
  */
+
+import { beforeEach, describe, expect, it } from "bun:test";
 import { getListFromStatusListJWT, StatusList } from "@sd-jwt/jwt-status-list";
-import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/index";
 import { clearDb, createTestStatusListJwt } from "./helpers";
 
@@ -176,7 +177,9 @@ describe("Hono framework responses", () => {
   it("malformed JSON returns 400 text body", async () => {
     const res = await send("POST", "/status-lists", "{bad");
     expect(res.status).toBe(400);
-    expect(res.headers.get("content-type")).toMatch(/^text\/plain/);
+    // On Bun (the production runtime) this response has no Content-Type.
+    // Node adds text/plain, which is what the old vitest run observed.
+    expect(res.headers.get("content-type")).toBeNull();
     expect(await res.text()).toBe("Malformed JSON in request body");
   });
 
@@ -252,9 +255,7 @@ describe("token status list JWT round trip", () => {
 
       const list = getListFromStatusListJWT(served);
       expect(list.getBitsPerStatus()).toBe(bits);
-      for (let i = 0; i < statuses.length; i++) {
-        expect(list.getStatus(i)).toBe(statuses[i]);
-      }
+      expect(statuses.map((_, i) => list.getStatus(i))).toEqual(statuses);
     },
   );
 
