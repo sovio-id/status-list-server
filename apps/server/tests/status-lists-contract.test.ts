@@ -232,28 +232,31 @@ describe("auth", () => {
 });
 
 describe("token status list JWT round trip", () => {
-  it.each([
-    1, 2, 4, 8,
-  ] as const)("stores and serves a %i-bit list unchanged", async (bits) => {
-    const max = 2 ** bits - 1;
-    const statuses = Array.from({ length: 64 }, (_, i) => i % (max + 1));
-    const jwt = statusListJwt(statuses, bits);
+  it.each([1, 2, 4, 8] as const)(
+    "stores and serves a %i-bit list unchanged",
+    async (bits) => {
+      const max = 2 ** bits - 1;
+      const statuses = Array.from({ length: 64 }, (_, i) => i % (max + 1));
+      const jwt = statusListJwt(statuses, bits);
 
-    const created = await post({ id: ID, jwt });
-    expect(created.status).toBe(201);
+      const created = await post({ id: ID, jwt });
+      expect(created.status).toBe(201);
 
-    const res = await app.request(`/status-lists/${ID}`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("application/statuslist+jwt");
-    const served = await res.text();
-    expect(served).toBe(jwt);
+      const res = await app.request(`/status-lists/${ID}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe(
+        "application/statuslist+jwt",
+      );
+      const served = await res.text();
+      expect(served).toBe(jwt);
 
-    const list = getListFromStatusListJWT(served);
-    expect(list.getBitsPerStatus()).toBe(bits);
-    for (let i = 0; i < statuses.length; i++) {
-      expect(list.getStatus(i)).toBe(statuses[i]);
-    }
-  });
+      const list = getListFromStatusListJWT(served);
+      expect(list.getBitsPerStatus()).toBe(bits);
+      for (let i = 0; i < statuses.length; i++) {
+        expect(list.getStatus(i)).toBe(statuses[i]);
+      }
+    },
+  );
 
   it("PATCH replaces the stored list and GET serves the new one", async () => {
     const before = statusListJwt(new Array(16).fill(0), 2);
