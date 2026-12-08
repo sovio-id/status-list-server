@@ -1,0 +1,168 @@
+name: Release
+
+# On every version tag (vX.Y.Z or vX.Y.Z-rc.1): check the tag, build the image natively on an
+# AMD64 and an ARM64 runner, smoke test each one, push per-architecture tags, publish one
+# multi-arch manifest, and create the GitHub Release with generated notes.
+#
+# Registry: GHCR (ghcr.io/<owner>/status-list-server), using the built-in GITHUB_TOKEN.
+# Modelled on the Continuous Delivery workflow of credebl/agent-controller. See RELEASING.md.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  SERVICE: status-list-server
+  GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/status-list-server
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    name: Verify tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag is a version and points at a commit on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Bad tag::'${TAG}' is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error title=Tag not on main::${TAG} is not reachable from main. Tag a commit that is on main."
+            exit 1
+          fi
+
+  build:
+    name: Build, test and push (${{ matrix.arch }})
+    needs: verify-tag
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Extract Git Tag
+        run: echo "TAG=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image (${{ matrix.platform }}) for testing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: ${{ env.SERVICE }}:smoke-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      - name: Smoke test - the server starts and reads its database
+        run: scripts/smoke-test-image.sh "${SERVICE}:smoke-${{ matrix.arch }}" "${{ matrix.platform }}"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push per-architecture tags
+        run: |
+          set -euo pipefail
+          src="${SERVICE}:smoke-${{ matrix.arch }}"
+          target="${GHCR_IMAGE}:${TAG}-${{ matrix.arch }}"
+          docker tag "${src}" "${target}"
+          docker push "${target}"
+
+  publish-manifest:
+    name: Publish multi-arch manifest
+    runs-on: ubuntu-24.04
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Extract Git Tag
+        run: echo "TAG=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifests
+        run: |
+          set -euo pipefail
+          # Tags: v1.2.3 and 1.2.3 (without the v).
+          # `latest` moves only when this is the highest stable (non pre-release) version tag.
+          tags=(--tag "${GHCR_IMAGE}:${TAG}" --tag "${GHCR_IMAGE}:${TAG#v}")
+          # Read the tag list from the remote. actions/checkout with fetch-tags fails on a tag-triggered run
+          # ("Cannot fetch both <sha> and refs/tags/<tag>").
+          highest="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'v*' | sed 's#.*refs/tags/##' | grep -v -e '-' | sort -V | tail -n1)"
+          if [[ "${TAG}" != *-* && "${TAG}" == "${highest}" ]]; then
+            tags+=(--tag "${GHCR_IMAGE}:latest")
+          else
+            echo "Not tagging latest: ${TAG} is a pre-release or not the highest version (${highest})"
+          fi
+          docker buildx imagetools create \
+            "${tags[@]}" \
+            "${GHCR_IMAGE}:${TAG}-amd64" \
+            "${GHCR_IMAGE}:${TAG}-arm64"
+          docker buildx imagetools inspect "${GHCR_IMAGE}:${TAG}"
+
+  github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-24.04
+    needs: publish-manifest
+    permissions:
+      contents: write
+    steps:
+      # The release notes are generated by GitHub from the pull requests merged since the
+      # previous tag (grouped by .github/release.yml). Tags with a '-' are marked pre-release.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          flags=(--generate-notes --verify-tag)
+          [[ "${TAG}" == *-* ]] && flags+=(--prerelease)
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "${TAG}" "${flags[@]}" \
+            --notes "Image: \`${GHCR_IMAGE}:${TAG}\`"
