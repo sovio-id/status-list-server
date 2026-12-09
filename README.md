@@ -2,6 +2,8 @@
 
 A lightweight server for managing [Token Status List (TSL)](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list), enabling credential issuers to publish and update the revocation/suspension status of verifiable credentials.
 
+Issuers write status lists with an API key; anyone can read them without authentication, which is how verifiers check a credential. The server stores the signed status list it is given (a Token Status List JWT, or a Bitstring Status List credential) and serves it back. It does not sign anything: signing happens in the issuer.
+
 ## Features
 
 - **TypeScript** - For type safety and improved developer experience
@@ -83,13 +85,20 @@ Send the `ETag` you got from `GET` (or from the previous `POST`/`PATCH`) in `If-
 
 ## Docker
 
-Build and run with Docker:
+A multi-arch (AMD64 and ARM64) image is published to GitHub Container Registry for every release. Pin a release tag in production:
+
+```bash
+docker pull ghcr.io/sovio-id/status-list-server:<release tag>
+```
+
+To build and run it yourself:
 
 ```bash
 docker build -t status-list-server .
 docker run -p 3000:3000 \
   -e DATABASE_URL=file:local.db \
   -e API_KEY=your-secret-api-key \
+  -e PORT=3000 \
   status-list-server
 ```
 
@@ -102,6 +111,8 @@ docker run -p 8080:8080 \
   -e PORT=8080 \
   status-list-server
 ```
+
+With Docker Compose, copy `.env.demo` to `.env`, set `API_KEY`, and run `docker compose up`. The database is kept in the `db-data` volume.
 
 ## Project Structure
 
@@ -127,3 +138,14 @@ status-list-server/
 | `bun run db:backfill-meta` | Save stored metadata for lists written before it existed, and list any that cannot be read (in Docker: `bun dist/backfill-list-meta.mjs`) |
 | `bun run style:check` | Run Biome linter and formatter check |
 | `bun run style:fix` | Run Biome linter and auto-fix formatting |
+
+## Contributing, security and releases
+
+- Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Every commit needs a DCO sign-off (`git commit -s`).
+- Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- Maintainers: see [RELEASING.md](RELEASING.md) for how a release is cut.
+- Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE.md). See [NOTICE](NOTICE).
