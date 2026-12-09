@@ -19,13 +19,13 @@
     "@libsql/client": "0.15.15",
     "@status-list-server/env": "workspace:*",
     "dotenv": "catalog:",
-    "drizzle-orm": "^0.45.1",
-    "libsql": "0.5.22",
+    "drizzle-orm": "^0.45.4",
+    "libsql": "0.5.29",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@status-list-server/config": "workspace:*",
-    "drizzle-kit": "^0.31.8",
+    "drizzle-kit": "^0.31.11",
     "typescript": "catalog:"
   }
 }
