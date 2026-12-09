@@ -21,14 +21,14 @@ services:
       start_period: 5s
 
   fixtures:
-    image: oven/bun:1.4.3-alpine
+    image: oven/bun:1.4.5-alpine
     working_dir: /lt
     volumes:
       - ./:/lt
     command: ["bun", "run", "/lt/fixtures/generate.ts", "/lt/.run/fixtures"]
 
   seed:
-    image: oven/bun:1.4.3-alpine
+    image: oven/bun:1.4.5-alpine
     working_dir: /lt
     volumes:
       - ./:/lt
