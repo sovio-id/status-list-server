@@ -16,7 +16,7 @@
     "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
-    "@libsql/client": "0.15.15",
+    "@libsql/client": "0.18.0",
     "@status-list-server/env": "workspace:*",
     "dotenv": "catalog:",
     "drizzle-orm": "^0.45.1",

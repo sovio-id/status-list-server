@@ -18,14 +18,14 @@
     "@status-list-server/db": "workspace:*",
     "@status-list-server/env": "workspace:*",
     "dotenv": "catalog:",
-    "hono": "^4.8.2",
+    "hono": "^4.13.23",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@status-list-server/config": "workspace:*",
     "@types/bun": "catalog:",
     "@vitest/coverage-v8": "^4.1.4",
-    "tsdown": "^0.16.5",
+    "tsdown": "^0.23.8",
     "typescript": "catalog:",
     "vitest": "^4.1.4"
   }
