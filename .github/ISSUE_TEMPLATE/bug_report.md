@@ -12,6 +12,6 @@ labels: bug
 
 **Version** (image tag or commit)
 
-**Environment** (how it is run, Bun or Docker version, SQLite or libsql database)
+**Environment** (how it is run, Bun or Docker version, SQLite or PostgreSQL database)
 
 **Logs**

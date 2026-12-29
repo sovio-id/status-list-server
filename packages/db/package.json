@@ -11,7 +11,7 @@
     }
   },
   "scripts": {
-    "db:generate": "drizzle-kit generate",
+    "db:generate": "DB_DIALECT=sqlite drizzle-kit generate && DB_DIALECT=postgres drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
     "db:migrate": "drizzle-kit migrate"
   },
@@ -26,6 +26,7 @@
   "devDependencies": {
     "@status-list-server/config": "workspace:*",
     "drizzle-kit": "^0.31.11",
+    "postgres": "^4.4.0",
     "typescript": "catalog:"
   }
 }

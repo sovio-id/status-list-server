@@ -27,6 +27,7 @@
     "db:generate": "bun run --filter @status-list-server/db db:generate",
     "db:migrate": "bun run --filter @status-list-server/db db:migrate",
     "db:backfill-meta": "bun run --filter server db:backfill-meta",
+    "db:copy-to-postgres": "bun run --filter server db:copy-to-postgres",
     "style:check": "biome check .",
     "style:fix": "biome check --write .",
     "loadtest": "bash load-tests/run.sh --tool all",

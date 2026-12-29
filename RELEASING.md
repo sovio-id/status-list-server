@@ -36,7 +36,7 @@ pre-release, but never move the `latest` tag.
    1. checks the tag looks like `vMAJOR.MINOR.PATCH[-prerelease]` and is reachable from `main`;
    2. builds the image on a native AMD64 and a native ARM64 runner;
    3. smoke tests each image with `scripts/smoke-test-image.sh` (the container starts, `/health`
-      answers and a database read returns `404` for an unknown list);
+      answers and a database read returns `404` for an unknown list), on SQLite and PostgreSQL;
    4. pushes `…:v1.2.3-amd64` and `…:v1.2.3-arm64`, then the multi-arch manifests;
    5. creates the GitHub Release with notes generated from the pull requests merged since the
       previous tag (grouped by [`.github/release.yml`](.github/release.yml)).
