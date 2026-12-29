@@ -108,6 +108,8 @@ bun run dev
 
 Now the API is running at [http://localhost:3000](http://localhost:3000). If you have set some other `PORT`, use that port.
 
+To answer faster, each server keeps recently read lists in memory, up to 64 MB. Before every answer, it checks the version in the database, so an update is visible immediately on all servers. If you ever change a list directly in the database, also increase its `version`.
+
 ## Status Lists
 
 A status list is a compressed list of bits. Every credential gets one position (index) in this list. The issuer changes the bit to show that a credential is revoked or suspended. The verifier reads the list to check the status of a credential.

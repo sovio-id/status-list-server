@@ -34,6 +34,25 @@ export async function getStatusListById(id: string) {
   return rows[0];
 }
 
+/**
+ * Everything about a list except the list itself, which can be large and is
+ * often not needed: the caller may only need the version or the metadata.
+ */
+export async function getStatusListHead(id: string) {
+  const rows = await db
+    .select({
+      id: statusListsTable.id,
+      format: statusListsTable.format,
+      version: statusListsTable.version,
+      meta: statusListsTable.meta,
+      updated_at: statusListsTable.updated_at,
+    })
+    .from(statusListsTable)
+    .where(eq(statusListsTable.id, id))
+    .limit(1);
+  return rows[0];
+}
+
 export async function statusListExists(id: string) {
   const rows = await db
     .select({ id: statusListsTable.id })

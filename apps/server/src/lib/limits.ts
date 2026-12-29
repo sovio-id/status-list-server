@@ -20,6 +20,13 @@ export const MAX_DECOMPRESSED_LIST_BYTES = 1024 * 1024;
 export const MAX_STORED_LIST_BYTES = 64 * 1024 * 1024;
 
 /**
+ * Upper bound for the lists each server keeps in memory (see list-cache.ts).
+ * It holds about 2,000 lists of 131,072 random one-bit entries, or more when
+ * most entries are the same, as they compress better.
+ */
+export const MAX_CACHED_BYTES = 64 * 1024 * 1024;
+
+/**
  * Upper bound for the number of credentialSubject entries in one
  * BitstringStatusListCredential. One subject can carry several purposes,
  * so real lists use one or two.

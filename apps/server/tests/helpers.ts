@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { StatusList } from "@sd-jwt/jwt-status-list";
 import { db, statusListsTable } from "@status-list-server/db";
+import { listCache } from "../src/lib/list-cache";
 
 export function encodedListOfBytes(bytes: number): string {
   return `u${gzipSync(Buffer.alloc(bytes)).toString("base64url")}`;
@@ -10,6 +11,7 @@ export const EMPTY_ENCODED_LIST = encodedListOfBytes(131072 / 8);
 
 export async function clearDb() {
   await db.delete(statusListsTable);
+  listCache.clear();
 }
 
 /**
