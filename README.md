@@ -1,21 +1,21 @@
 # status-list-server
 
-A lightweight server for managing [Token Status List (TSL)](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list), enabling credential issuers to publish and update the revocation/suspension status of verifiable credentials.
+A small server to manage status lists: [Token Status List (TSL)](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list) and [Bitstring Status List](https://www.w3.org/TR/vc-bitstring-status-list/). With this server, a credential issuer can publish and update the status of verifiable credentials, for example revoked or suspended.
 
-Issuers write status lists with an API key; anyone can read them without authentication, which is how verifiers check a credential. The server stores the signed status list it is given (a Token Status List JWT, or a Bitstring Status List credential) and serves it back. It does not sign anything: signing happens in the issuer.
+Issuers need an API key to create or update a status list. Anyone can read a list without any authentication, and this is how verifiers check a credential. The server stores the signed status list that the issuer sends (a Token Status List JWT or a Bitstring Status List credential) and gives back the same list. The server does not sign anything. Signing is done by the issuer.
 
 ## Features
 
-- **TypeScript** - For type safety and improved developer experience
-- **Hono** - Lightweight, performant server framework
-- **Bun** - Runtime environment
-- **Drizzle** - TypeScript-first ORM
-- **SQLite** - File-based database engine
-- **Biome** - Linting & formatting
+- **TypeScript** - Finds type mistakes early and makes development easier
+- **Hono** - Small and fast server framework
+- **Bun** - Runs the server
+- **Drizzle** - ORM for TypeScript, used to work with the database
+- **SQLite** - Database that is stored in a file
+- **Biome** - Checks and formats the code
 
 ## Getting Started
 
-Install the dependencies:
+First, install the dependencies:
 
 ```bash
 bun install
@@ -23,13 +23,13 @@ bun install
 
 ## Environment Variables
 
-Create a `.env` file in the `apps/server` directory with the following variables:
+Create a `.env` file in the `apps/server` folder and add these variables:
 
 | Variable | Required | Description |
 |---|---|---|
-| `DATABASE_URL` | Yes | SQLite database file path (e.g. `file:local.db`) |
-| `API_KEY` | Yes | Secret key used to authenticate write requests via the `x-api-key` header |
-| `PORT` | Yes | Port the server listens on |
+| `DATABASE_URL` | Yes | Path of the SQLite database file, for example `file:local.db` |
+| `API_KEY` | Yes | Secret key for write requests. Clients send it in the `x-api-key` header |
+| `PORT` | Yes | Port on which the server runs |
 
 Example `.env`:
 
@@ -41,15 +41,15 @@ PORT=3000
 
 ## Database Setup
 
-This project uses SQLite (file-based) with Drizzle ORM. Migrations run automatically on server startup — no manual setup required.
+This project uses SQLite with Drizzle ORM. The database is stored in a file. Migrations run automatically when the server starts, so you do not need to set up anything manually.
 
-Run the development server:
+Start the server in development mode:
 
 ```bash
 bun run dev
 ```
 
-The API is running at [http://localhost:3000](http://localhost:3000).
+Now the API is running at [http://localhost:3000](http://localhost:3000). If you have set some other `PORT`, use that port.
 
 ## Status Lists
 
@@ -194,13 +194,13 @@ Errors are in JSON: `{ "error": "<message>" }`. If the body fails validation, yo
 
 ## Docker
 
-A multi-arch (AMD64 and ARM64) image is published to GitHub Container Registry for every release. Pin a release tag in production:
+For every release, a Docker image is published to GitHub Container Registry. It works on both AMD64 and ARM64 machines. In production, always use a fixed release tag:
 
 ```bash
 docker pull ghcr.io/sovio-id/status-list-server:<release tag>
 ```
 
-To build and run it yourself:
+To build and run the image yourself:
 
 ```bash
 docker build -t status-list-server .
@@ -211,7 +211,7 @@ docker run -p 3000:3000 \
   status-list-server
 ```
 
-To use a custom port:
+To use some other port, for example 8080:
 
 ```bash
 docker run -p 8080:8080 \
@@ -221,7 +221,13 @@ docker run -p 8080:8080 \
   status-list-server
 ```
 
-With Docker Compose, copy `.env.demo` to `.env`, set `API_KEY`, and run `docker compose up`. The database is kept in the `db-data` volume.
+To use Docker Compose, follow these steps:
+
+1. Copy `.env.demo` to `.env`.
+2. Set `API_KEY` in `.env`.
+3. Run `docker compose up`.
+
+The database is stored in the `db-data` volume.
 
 ## Project Structure
 
@@ -230,8 +236,8 @@ status-list-server/
 ├── apps/
 │   └── server/          # Backend API (Hono)
 ├── packages/
-│   ├── db/              # Database schema, migrations & queries
-│   └── env/             # Environment variable validation
+│   ├── db/              # Database schema, migrations and queries
+│   └── env/             # Checks the environment variables
 ```
 
 ## Available Scripts
@@ -240,21 +246,21 @@ status-list-server/
 |---|---|
 | `bun run dev` | Start the server in development mode |
 | `bun run build` | Build all packages |
-| `bun run check-types` | Check TypeScript types across all packages |
-| `bun run db:generate` | Generate Drizzle migration files |
+| `bun run check-types` | Check TypeScript types in all packages |
+| `bun run db:generate` | Create Drizzle migration files |
 | `bun run db:migrate` | Run database migrations manually |
-| `bun run db:studio` | Open Drizzle Studio UI |
-| `bun run db:backfill-meta` | Save stored metadata for lists written before it existed, and list any that cannot be read (in Docker: `bun dist/backfill-list-meta.mjs`) |
-| `bun run style:check` | Run Biome linter and formatter check |
-| `bun run style:fix` | Run Biome linter and auto-fix formatting |
+| `bun run db:studio` | Open Drizzle Studio to see the database in the browser |
+| `bun run db:backfill-meta` | For old lists that do not have saved metadata, create and save it. Also shows the lists that cannot be read. In Docker, use `bun dist/backfill-list-meta.mjs` |
+| `bun run style:check` | Check the code with Biome (linting and formatting) |
+| `bun run style:fix` | Check the code with Biome and fix the problems that can be fixed automatically |
 
 ## Contributing, security and releases
 
-- Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Every commit needs a DCO sign-off (`git commit -s`).
-- Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
-- Maintainers: see [RELEASING.md](RELEASING.md) for how a release is cut.
-- Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first. Every commit must have a DCO sign-off (`git commit -s`).
+- If you find a security issue, please report it privately. Do not open a public issue for it. The steps are in [SECURITY.md](SECURITY.md).
+- For maintainers: the steps to make a release are in [RELEASING.md](RELEASING.md).
+- Everyone must follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE.md). See [NOTICE](NOTICE).
+This project is under the [Apache License 2.0](LICENSE.md). Please also see [NOTICE](NOTICE).
