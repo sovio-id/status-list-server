@@ -60,7 +60,10 @@ const listMetaSchema = z.discriminatedUnion("format", [
 export const serializeListMeta = (meta: ListMeta): string =>
   JSON.stringify(meta);
 
-const parseStoredMeta = (row: StoredRow): ListMeta | undefined => {
+/** The metadata saved with a row, or undefined if it has none that is valid. */
+export const parseStoredMeta = (
+  row: Pick<StoredRow, "format" | "meta">,
+): ListMeta | undefined => {
   if (row.meta === null) {
     return undefined;
   }

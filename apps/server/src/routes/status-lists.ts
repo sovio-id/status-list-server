@@ -1,5 +1,6 @@
 import {
   getStatusListById,
+  getStatusListHead,
   insertStatusList,
   isUniqueViolation,
   type StatusListFormat,
@@ -21,10 +22,12 @@ import {
   MAX_DECOMPRESSED_LIST_BYTES,
   MAX_REQUEST_BODY_BYTES,
 } from "../lib/limits";
+import { listCache } from "../lib/list-cache";
 import {
   bitstringListMeta,
   type ListMeta,
   listMetaFor,
+  parseStoredMeta,
   serializeListMeta,
 } from "../lib/list-meta";
 import {
@@ -126,6 +129,12 @@ const limitBody = createMiddleware((c, next) => {
   return rejectTooLargeStream(c, next);
 });
 
+// Rows written before metadata was stored need the list itself to work it out.
+const readListMeta = async (id: string): Promise<ListMeta | undefined> => {
+  const row = await getStatusListById(id);
+  return row && listMetaFor(row);
+};
+
 const storedListInvalid = (c: Context) =>
   c.json({ error: "Stored status list is invalid" }, 500);
 
@@ -216,7 +225,7 @@ app.patch(
 
     const data = c.req.valid("json");
 
-    const row = await getStatusListById(listId);
+    const row = await getStatusListHead(listId);
 
     if (!row) {
       return c.json({ error: "Not found" }, 404);
@@ -252,7 +261,7 @@ app.patch(
       );
     }
 
-    const stored = await listMetaFor(row);
+    const stored = parseStoredMeta(row) ?? (await readListMeta(row.id));
     if (!stored || stored.format !== row.format) {
       return storedListInvalid(c);
     }
@@ -321,6 +330,19 @@ app.patch(
   },
 );
 
+const readHeaders = (version: number, meta: ListMeta | undefined) => {
+  let cacheControl = "no-store";
+  if (meta?.format === "bitstring") {
+    cacheControl = cacheControlForTtl(meta.ttlMs);
+  } else if (meta?.format === "token") {
+    cacheControl = tokenCacheControl(meta);
+  }
+  return { "Cache-Control": cacheControl, ETag: etag(version) };
+};
+
+const contentType = (format: string) =>
+  format === "bitstring" ? BITSTRING_CONTENT_TYPE : TOKEN_CONTENT_TYPE;
+
 // GET /status-lists/:list_id
 app.get("/:list_id", async (c) => {
   const listId = c.req.param("list_id");
@@ -329,35 +351,55 @@ app.get("/:list_id", async (c) => {
     return c.json({ error: "Invalid list ID" }, 400);
   }
 
+  const ifNoneMatch = c.req.header("if-none-match");
+
+  // When the list may not have to be sent, or is in memory, first read only
+  // its version. That is a much smaller read than the list.
+  if (ifNoneMatch !== undefined || listCache.has(listId)) {
+    const head = await getStatusListHead(listId);
+    if (!head) {
+      return c.json({ error: "Not found" }, 404);
+    }
+
+    const meta = parseStoredMeta(head);
+    if (meta) {
+      const headers = readHeaders(head.version, meta);
+      // A verifier whose cached copy is still current gets 304 without the
+      // body (RFC 9110 section 15.4.5), so a refresh after max-age costs no
+      // download.
+      if (ifNoneMatchMatches(ifNoneMatch, head.version)) {
+        return c.body(null, 304, headers);
+      }
+      const cached = listCache.get(listId, head);
+      if (cached) {
+        return c.body(cached, 200, {
+          ...headers,
+          "Content-Type": contentType(head.format),
+        });
+      }
+    }
+  }
+
+  // The list may have changed since the read above, so from here on only
+  // this row is used.
   const row = await getStatusListById(listId);
 
   if (!row) {
     return c.json({ error: "Not found" }, 404);
   }
 
-  const meta = await listMetaFor(row);
-  let cacheControl = "no-store";
-  if (meta?.format === "bitstring") {
-    cacheControl = cacheControlForTtl(meta.ttlMs);
-  } else if (meta?.format === "token") {
-    cacheControl = tokenCacheControl(meta);
-  }
+  const headers = readHeaders(row.version, await listMetaFor(row));
 
-  const headers = {
-    "Cache-Control": cacheControl,
-    ETag: etag(row.version),
-  };
-
-  // A verifier whose cached copy is still current gets 304 without the body
-  // (RFC 9110 section 15.4.5), so a refresh after max-age costs no download.
-  if (ifNoneMatchMatches(c.req.header("if-none-match"), row.version)) {
+  if (ifNoneMatchMatches(ifNoneMatch, row.version)) {
     return c.body(null, 304, headers);
   }
 
-  return c.body(row.status_list, 200, {
+  const body = new TextEncoder().encode(row.status_list);
+  listCache.set(listId, row, body);
+
+  return c.body(body, 200, {
     ...headers,
-    "Content-Type":
-      row.format === "bitstring" ? BITSTRING_CONTENT_TYPE : TOKEN_CONTENT_TYPE,
+    "Content-Type": contentType(row.format),
   });
 });
 
