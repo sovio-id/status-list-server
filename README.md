@@ -246,6 +246,7 @@ status-list-server/
 |---|---|
 | `bun run dev` | Start the server in development mode |
 | `bun run build` | Build all packages |
+| `bun run --filter server compile` | Build the server as one file, `apps/server/dist/bin/server`. It runs without Bun, but only on the same OS and CPU type where you build it |
 | `bun run check-types` | Check TypeScript types in all packages |
 | `bun run db:generate` | Create Drizzle migration files |
 | `bun run db:migrate` | Run database migrations manually |
