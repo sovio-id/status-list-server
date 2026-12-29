@@ -20,9 +20,10 @@ pre-release, but never move the `latest` tag.
 
 ## Cutting a release
 
-1. Make sure everything for the release is merged into `main` and `main` is green locally
-   (`bun run style:check`, `bun run check-types`, `bun run test`). There is no CI workflow in
-   this repo yet, so the release workflow does not run the tests.
+1. Make sure everything for the release is merged into `main`, and that the latest **CI** run on
+   `main` is green in the Actions tab. [CI](.github/workflows/ci.yml) runs the lint, tests, type
+   check and build on every pull request and on every push to `main`. The release workflow does
+   not run the tests again and does not check the CI result, so check it before you tag.
 2. Tag the merge commit on `main` and push the tag:
 
    ```bash
