@@ -27,7 +27,7 @@ Create a `.env` file in the `apps/server` folder and add these variables:
 
 | Variable | Required | Description |
 |---|---|---|
-| `DATABASE_URL` | Yes | SQLite file, for example `file:local.db`, or PostgreSQL URL, for example `postgres://user:password@localhost:5432/status_list` |
+| `DATABASE_URL` | Yes | Which database to use, SQLite or PostgreSQL. See [Database Setup](#database-setup) |
 | `API_KEY` | Yes | Secret key for write requests. Clients send it in the `x-api-key` header |
 | `PORT` | Yes | Port on which the server runs |
 
@@ -41,29 +41,64 @@ PORT=3000
 
 ## Database Setup
 
-The server works with SQLite and PostgreSQL. It checks `DATABASE_URL` to decide which one to use:
+The server works with SQLite and PostgreSQL. There is no separate setting for the database type. The server decides it from how `DATABASE_URL` starts:
 
 | | SQLite | PostgreSQL |
 |---|---|---|
-| `DATABASE_URL` | `file:local.db` | `postgres://user:password@host:5432/status_list` |
+| `DATABASE_URL` starts with | `file:` | `postgres://` or `postgresql://` |
+| Example | `file:local.db` | `postgres://user:password@localhost:5432/status_list` |
 | Good for | One server, simple setup | Two or more servers, managed backups |
-| Setup | Nothing. The file is created automatically | Create an empty database. The user must be allowed to create schemas and tables in it |
 
-The API is the same for both. Migrations run automatically when the server starts, so you do not need to create the tables manually. With PostgreSQL, many servers can start at the same time, and only one of them runs the migrations.
+The API is the same for both. The tables are created and updated automatically when the server starts.
 
-Some points for PostgreSQL:
+If you change `DATABASE_URL`, restart the server. The old lists do not move to the new database by themselves. See [Move from SQLite to PostgreSQL](#move-from-sqlite-to-postgresql).
+
+### Use SQLite
+
+Set the path of the file. If the file is not there, the server creates it:
+
+```env
+DATABASE_URL=file:local.db
+```
+
+This path is from the `apps/server` folder. You can also give a full path, for example `file:/var/lib/status-list/local.db`. The folder must already exist.
+
+### Use PostgreSQL
+
+1. Create a user and an empty database. An admin user is not needed for the server, but the user must be the owner of the database:
+
+   ```sql
+   CREATE ROLE status_list LOGIN PASSWORD 'choose-a-password';
+   CREATE DATABASE status_list OWNER status_list;
+   ```
+
+   Only to try it on your machine, you can start one with Docker:
+
+   ```bash
+   docker run -d --name status-list-db -p 5432:5432 \
+     -e POSTGRES_USER=status_list \
+     -e POSTGRES_PASSWORD=choose-a-password \
+     postgres:18-alpine
+   ```
+
+2. Set the URL in `apps/server/.env`:
+
+   ```env
+   DATABASE_URL=postgres://status_list:choose-a-password@localhost:5432/status_list
+   ```
+
+   If the password has special characters, write them in URL form. For example, `@` becomes `%40` and `/` becomes `%2F`.
+
+3. Start the server.
+
+More about PostgreSQL:
 
 - **Version:** tested on PostgreSQL 14, 16 and 18.
-- **User:** you do not need an admin user. Create a normal user and make it the owner of the database:
-
-  ```sql
-  CREATE ROLE status_list LOGIN PASSWORD 'choose-a-password';
-  CREATE DATABASE status_list OWNER status_list;
-  ```
-
 - **TLS:** add `?sslmode=require` to the URL. To also check the server certificate, use `?sslmode=verify-full`. If the certificate is from a private CA, set `NODE_EXTRA_CA_CERTS` to the CA file.
-- **Connections:** each server opens up to 10 connections.
+- **Many servers:** they can start at the same time, and only one of them runs the migrations. Each server opens up to 10 connections.
 - **PgBouncer:** transaction mode works, but `max_prepared_statements` must be more than 0.
+
+## Start the Server
 
 Start the server in development mode:
 
@@ -222,26 +257,36 @@ For every release, a Docker image is published to GitHub Container Registry. It 
 docker pull ghcr.io/sovio-id/status-list-server:<release tag>
 ```
 
-To build and run the image yourself:
+To build the image yourself:
 
 ```bash
 docker build -t status-list-server .
+```
+
+To run it with SQLite, keep the file in a volume. Otherwise the lists are lost when the container is removed:
+
+```bash
 docker run -p 3000:3000 \
-  -e DATABASE_URL=file:local.db \
+  -v status-list-data:/app/data \
+  -e DATABASE_URL=file:/app/data/status-list.db \
   -e API_KEY=your-secret-api-key \
   -e PORT=3000 \
   status-list-server
 ```
 
-To use some other port, for example 8080:
+To run it with PostgreSQL:
 
 ```bash
-docker run -p 8080:8080 \
-  -e DATABASE_URL=file:local.db \
+docker run -p 3000:3000 \
+  -e DATABASE_URL=postgres://user:password@host:5432/status_list \
   -e API_KEY=your-secret-api-key \
-  -e PORT=8080 \
+  -e PORT=3000 \
   status-list-server
 ```
+
+Inside a container, `localhost` is the container itself. If PostgreSQL runs on your own machine with Docker Desktop, use `host.docker.internal` as the host.
+
+To use some other port, for example 8080, change it in both places: `-p 8080:8080` and `-e PORT=8080`.
 
 To use Docker Compose, follow these steps:
 
@@ -249,7 +294,7 @@ To use Docker Compose, follow these steps:
 2. Set `API_KEY` in `.env`.
 3. Run `docker compose up`.
 
-The database is stored in the `db-data` volume.
+This uses SQLite, and the database is stored in the `db-data` volume.
 
 To use PostgreSQL with Docker Compose, also set `POSTGRES_PASSWORD` in `.env` (only letters and numbers), and run:
 
@@ -257,7 +302,7 @@ To use PostgreSQL with Docker Compose, also set `POSTGRES_PASSWORD` in `.env` (o
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up
 ```
 
-This starts a PostgreSQL container also, and its data is stored in the `postgres-data` volume.
+This starts a PostgreSQL container also, and its data is stored in the `postgres-data` volume. `DATABASE_URL` is set automatically, and the value in `.env` is not used.
 
 ## Move from SQLite to PostgreSQL
 
