@@ -151,8 +151,9 @@ non-zero k6 exit code means a threshold was breached.
 
 ## Notes and caveats
 
+- **Only SQLite is load tested.** The harness does not start PostgreSQL.
 - **SQLite writes serialize.** All state lives in a single libsql file
-  (`packages/db/src/index.ts`), so write throughput has a hard ceiling. The
+  (`packages/db/src/sqlite.ts`), so write throughput has a hard ceiling. The
   write scenarios are arrival-rate based to surface it.
 - **Read sweep uses `--latency-correction`.** Required with oha's `-q` to avoid
   coordinated omission.

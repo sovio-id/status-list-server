@@ -1,4 +1,6 @@
 /**
+ * SQLite only; see postgres.test.ts for PostgreSQL.
+ *
  * Checks that the drizzle migrations build the expected schema from an empty
  * database, and that running them again on an existing database is a no-op.
  */
@@ -9,7 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { db } from "@status-list-server/db";
+import { db, isPostgresUrl } from "@status-list-server/db";
 
 const EXPECTED_COLUMNS = [
   { name: "id", type: "TEXT", notnull: 1, pk: 1, dflt: null },
@@ -38,7 +40,7 @@ const MIGRATION_COUNT = (
   JSON.parse(
     readFileSync(
       new URL(
-        "../../../packages/db/src/migrations/meta/_journal.json",
+        "../../../packages/db/src/migrations/sqlite/meta/_journal.json",
         import.meta.url,
       ),
       "utf8",
@@ -46,7 +48,11 @@ const MIGRATION_COUNT = (
   ) as { entries: unknown[] }
 ).entries.length;
 
-describe("migrations on the in-memory test database", () => {
+const describeSqlite = describe.skipIf(
+  isPostgresUrl(process.env.DATABASE_URL ?? ""),
+);
+
+describeSqlite("migrations on the in-memory test database", () => {
   it("creates the status_lists table", async () => {
     const info = await db.$client.execute("PRAGMA table_info(status_lists)");
     expect(
@@ -69,7 +75,7 @@ describe("migrations on the in-memory test database", () => {
   });
 });
 
-describe("migrations on a database file", () => {
+describeSqlite("migrations on a database file", () => {
   const dir = mkdtempSync(join(tmpdir(), "status-list-migrations-"));
   const dbIndex = fileURLToPath(
     new URL("../../../packages/db/src/index.ts", import.meta.url),

@@ -28,6 +28,11 @@ const positiveNumber = (value: unknown): number | undefined =>
     : undefined;
 
 const readClaims = (jwt: string): TokenStatusListClaims | undefined => {
+  // Never valid in a JWT, and PostgreSQL cannot store it in a text column.
+  if (jwt.includes("\0")) {
+    return undefined;
+  }
+
   const parts = jwt.split(".");
   if (parts.length !== 3 || !parts[1]) {
     return undefined;

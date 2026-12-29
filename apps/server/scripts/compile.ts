@@ -15,10 +15,9 @@ import type { BunPlugin } from "bun";
 const serverDir = fileURLToPath(new URL("..", import.meta.url));
 const dbSrcDir = join(serverDir, "../../packages/db/src");
 
-const migrations = [
-  "migrations/meta/_journal.json",
-  ...new Bun.Glob("migrations/*.sql").scanSync(dbSrcDir),
-].map((file) => join(dbSrcDir, file));
+const migrations = ["migrations/*/*.sql", "migrations/*/meta/_journal.json"]
+  .flatMap((pattern) => [...new Bun.Glob(pattern).scanSync(dbSrcDir)])
+  .map((file) => join(dbSrcDir, file));
 
 // biome-ignore lint/suspicious/noTemplateCurlyInString: this is libsql's source text.
 const DYNAMIC_REQUIRE = "require(`@libsql/${target}`)";

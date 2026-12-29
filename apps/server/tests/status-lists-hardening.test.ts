@@ -82,6 +82,13 @@ beforeEach(async () => {
   await clearDb();
 });
 
+it("rejects a JWT with a NUL character, which PostgreSQL cannot store", async () => {
+  const jwt = `${createTestStatusListJwt()}\0`;
+  const res = await create({ id: TEST_UUID, jwt });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error: "Invalid status list JWT" });
+});
+
 describe("decompression limits", () => {
   it("rejects an encodedList that expands past the cap", async () => {
     const vc = createTestBitstringCredential(

@@ -10,7 +10,7 @@ Issuers need an API key to create or update a status list. Anyone can read a lis
 - **Hono** - Small and fast server framework
 - **Bun** - Runs the server
 - **Drizzle** - ORM for TypeScript, used to work with the database
-- **SQLite** - Database that is stored in a file
+- **SQLite or PostgreSQL** - SQLite stores the data in one file. PostgreSQL is for running more than one server
 - **Biome** - Checks and formats the code
 
 ## Getting Started
@@ -27,7 +27,7 @@ Create a `.env` file in the `apps/server` folder and add these variables:
 
 | Variable | Required | Description |
 |---|---|---|
-| `DATABASE_URL` | Yes | Path of the SQLite database file, for example `file:local.db` |
+| `DATABASE_URL` | Yes | Which database to use, SQLite or PostgreSQL. See [Database Setup](#database-setup) |
 | `API_KEY` | Yes | Secret key for write requests. Clients send it in the `x-api-key` header |
 | `PORT` | Yes | Port on which the server runs |
 
@@ -41,7 +41,64 @@ PORT=3000
 
 ## Database Setup
 
-This project uses SQLite with Drizzle ORM. The database is stored in a file. Migrations run automatically when the server starts, so you do not need to set up anything manually.
+The server works with SQLite and PostgreSQL. There is no separate setting for the database type. The server decides it from how `DATABASE_URL` starts:
+
+| | SQLite | PostgreSQL |
+|---|---|---|
+| `DATABASE_URL` starts with | `file:` | `postgres://` or `postgresql://` |
+| Example | `file:local.db` | `postgres://user:password@localhost:5432/status_list` |
+| Good for | One server, simple setup | Two or more servers, managed backups |
+
+The API is the same for both. The tables are created and updated automatically when the server starts.
+
+If you change `DATABASE_URL`, restart the server. The old lists do not move to the new database by themselves. See [Move from SQLite to PostgreSQL](#move-from-sqlite-to-postgresql).
+
+### Use SQLite
+
+Set the path of the file. If the file is not there, the server creates it:
+
+```env
+DATABASE_URL=file:local.db
+```
+
+This path is from the `apps/server` folder. You can also give a full path, for example `file:/var/lib/status-list/local.db`. The folder must already exist.
+
+### Use PostgreSQL
+
+1. Create a user and an empty database. An admin user is not needed for the server, but the user must be the owner of the database:
+
+   ```sql
+   CREATE ROLE status_list LOGIN PASSWORD 'choose-a-password';
+   CREATE DATABASE status_list OWNER status_list;
+   ```
+
+   Only to try it on your machine, you can start one with Docker:
+
+   ```bash
+   docker run -d --name status-list-db -p 5432:5432 \
+     -e POSTGRES_USER=status_list \
+     -e POSTGRES_PASSWORD=choose-a-password \
+     postgres:18-alpine
+   ```
+
+2. Set the URL in `apps/server/.env`:
+
+   ```env
+   DATABASE_URL=postgres://status_list:choose-a-password@localhost:5432/status_list
+   ```
+
+   If the password has special characters, write them in URL form. For example, `@` becomes `%40` and `/` becomes `%2F`.
+
+3. Start the server.
+
+More about PostgreSQL:
+
+- **Version:** tested on PostgreSQL 14, 16 and 18.
+- **TLS:** add `?sslmode=require` to the URL. To also check the server certificate, use `?sslmode=verify-full`. If the certificate is from a private CA, set `NODE_EXTRA_CA_CERTS` to the CA file.
+- **Many servers:** they can start at the same time, and only one of them runs the migrations. Each server opens up to 10 connections.
+- **PgBouncer:** transaction mode works, but `max_prepared_statements` must be more than 0.
+
+## Start the Server
 
 Start the server in development mode:
 
@@ -200,26 +257,36 @@ For every release, a Docker image is published to GitHub Container Registry. It 
 docker pull ghcr.io/sovio-id/status-list-server:<release tag>
 ```
 
-To build and run the image yourself:
+To build the image yourself:
 
 ```bash
 docker build -t status-list-server .
+```
+
+To run it with SQLite, keep the file in a volume. Otherwise the lists are lost when the container is removed:
+
+```bash
 docker run -p 3000:3000 \
-  -e DATABASE_URL=file:local.db \
+  -v status-list-data:/app/data \
+  -e DATABASE_URL=file:/app/data/status-list.db \
   -e API_KEY=your-secret-api-key \
   -e PORT=3000 \
   status-list-server
 ```
 
-To use some other port, for example 8080:
+To run it with PostgreSQL:
 
 ```bash
-docker run -p 8080:8080 \
-  -e DATABASE_URL=file:local.db \
+docker run -p 3000:3000 \
+  -e DATABASE_URL=postgres://user:password@host:5432/status_list \
   -e API_KEY=your-secret-api-key \
-  -e PORT=8080 \
+  -e PORT=3000 \
   status-list-server
 ```
+
+Inside a container, `localhost` is the container itself. If PostgreSQL runs on your own machine with Docker Desktop, use `host.docker.internal` as the host.
+
+To use some other port, for example 8080, change it in both places: `-p 8080:8080` and `-e PORT=8080`.
 
 To use Docker Compose, follow these steps:
 
@@ -227,7 +294,36 @@ To use Docker Compose, follow these steps:
 2. Set `API_KEY` in `.env`.
 3. Run `docker compose up`.
 
-The database is stored in the `db-data` volume.
+This uses SQLite, and the database is stored in the `db-data` volume.
+
+To use PostgreSQL with Docker Compose, also set `POSTGRES_PASSWORD` in `.env` (only letters and numbers), and run:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up
+```
+
+This starts a PostgreSQL container also, and its data is stored in the `postgres-data` volume. `DATABASE_URL` is set automatically, and the value in `.env` is not used.
+
+## Move from SQLite to PostgreSQL
+
+The copy script moves all the lists to PostgreSQL. Versions stay the same, so the ETags that clients already have will still work.
+
+1. Take a backup of the SQLite file.
+2. Upgrade the server to this version and start it once on SQLite, so that its database is up to date.
+3. Stop the server. Any update made during the copy will be lost.
+4. Create an empty PostgreSQL database.
+5. Run the script:
+
+   ```bash
+   SOURCE_DATABASE_URL=file:/full/path/to/local.db \
+   DATABASE_URL=postgres://user:password@host:5432/status_list \
+   bun run db:copy-to-postgres
+   ```
+
+   In Docker, use `bun dist/copy-to-postgres.mjs` with the same two variables, and mount the volume that has the SQLite file.
+6. Set `DATABASE_URL` of the server to the PostgreSQL URL and start it.
+
+The script checks every list after copying. If anything fails, nothing is saved in PostgreSQL. It only reads the lists from SQLite, and it stops if PostgreSQL already has lists.
 
 ## Project Structure
 
@@ -248,10 +344,11 @@ status-list-server/
 | `bun run build` | Build all packages |
 | `bun run --filter server compile` | Build the server as one file, `apps/server/dist/bin/server`. It runs without Bun, but only on the same OS and CPU type where you build it |
 | `bun run check-types` | Check TypeScript types in all packages |
-| `bun run db:generate` | Create Drizzle migration files |
+| `bun run db:generate` | Create Drizzle migration files for SQLite and PostgreSQL |
 | `bun run db:migrate` | Run database migrations manually |
 | `bun run db:studio` | Open Drizzle Studio to see the database in the browser |
 | `bun run db:backfill-meta` | For old lists that do not have saved metadata, create and save it. Also shows the lists that cannot be read. In Docker, use `bun dist/backfill-list-meta.mjs` |
+| `bun run db:copy-to-postgres` | Copy all lists from SQLite to PostgreSQL. See [Move from SQLite to PostgreSQL](#move-from-sqlite-to-postgresql) |
 | `bun run style:check` | Check the code with Biome (linting and formatting) |
 | `bun run style:fix` | Check the code with Biome and fix the problems that can be fixed automatically |
 

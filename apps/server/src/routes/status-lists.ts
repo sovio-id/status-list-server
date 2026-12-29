@@ -1,6 +1,7 @@
 import {
   getStatusListById,
   insertStatusList,
+  isUniqueViolation,
   type StatusListFormat,
   updateStatusList,
 } from "@status-list-server/db";
@@ -124,21 +125,6 @@ const limitBody = createMiddleware((c, next) => {
   }
   return rejectTooLargeStream(c, next);
 });
-
-const isUniqueViolation = (error: unknown): boolean => {
-  let current: unknown = error;
-  while (current instanceof Error) {
-    const code = (current as { code?: unknown }).code;
-    if (
-      (typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT")) ||
-      current.message.includes("UNIQUE constraint failed")
-    ) {
-      return true;
-    }
-    current = current.cause;
-  }
-  return false;
-};
 
 const storedListInvalid = (c: Context) =>
   c.json({ error: "Stored status list is invalid" }, 500);

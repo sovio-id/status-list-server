@@ -2,7 +2,7 @@
  * Contract tests that pin the exact HTTP behaviour of the server, including
  * the validation error bodies produced by zod and the responses produced by
  * Hono itself. They exist so dependency upgrades (zod, hono,
- * @sd-jwt/jwt-status-list, drizzle, libsql) cannot silently change the API.
+ * @sd-jwt/jwt-status-list, drizzle, the database) cannot silently change the API.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
