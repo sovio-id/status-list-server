@@ -6,6 +6,8 @@ import {
 } from "@status-list-server/db";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
+import { HTTPException } from "hono/http-exception";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import {
@@ -67,9 +69,60 @@ const updateStatusListSchema = z.union([
   bitstringUpdateSchema,
 ]);
 
-const limitBody = bodyLimit({
+// zod >= 4.5 no longer stops at unrecognized keys, so a union of strict
+// objects now reports only the closest branch's issues. Keep the zod <= 4.4
+// response clients already see: one invalid_union listing every branch.
+const compatUnionIssues = (
+  options: readonly z.ZodType[],
+  value: unknown,
+  issues: z.core.$ZodIssue[],
+): unknown[] => {
+  if (
+    !issues.some((i) => i.code === "unrecognized_keys" && i.path.length === 0)
+  ) {
+    return issues;
+  }
+  return [
+    {
+      code: "invalid_union",
+      errors: options.map((o) => o.safeParse(value).error?.issues ?? []),
+      path: [],
+      message: "Invalid input",
+    },
+  ];
+};
+
+const rejectTooLarge = bodyLimit({
   maxSize: MAX_REQUEST_BODY_BYTES,
   onError: (c) => c.json({ error: "Request body too large" }, 413),
+});
+
+// Hono 4 cut an over-limit body sent without Content-Length mid-read, so the
+// JSON validator answered 400 "Malformed JSON in request body". Hono 5
+// buffers it in the middleware instead and would answer 413. Keep the hono 4
+// response for streamed bodies.
+const rejectTooLargeStream = bodyLimit({
+  maxSize: MAX_REQUEST_BODY_BYTES,
+  onError: () => {
+    throw new HTTPException(400, { message: "Malformed JSON in request body" });
+  },
+});
+
+// Same test as hono's json validator: it only reads JSON bodies.
+const JSON_MEDIA_TYPE = /^application\/([\w.-]+\+)?json$/i;
+
+const limitBody = createMiddleware((c, next) => {
+  const headers = c.req.raw.headers;
+  if (headers.has("content-length") && !headers.has("transfer-encoding")) {
+    return rejectTooLarge(c, next);
+  }
+  // Hono 4 never read a streamed body the validator skipped, so never failed it.
+  const mediaType =
+    (headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";
+  if (!JSON_MEDIA_TYPE.test(mediaType)) {
+    return next();
+  }
+  return rejectTooLargeStream(c, next);
 });
 
 const isUniqueViolation = (error: unknown): boolean => {
@@ -98,7 +151,12 @@ app.post(
   validator("json", (value, c) => {
     const result = createStatusListSchema.safeParse(value);
     if (!result.success) {
-      return c.json({ error: result.error.issues }, 400);
+      const issues = compatUnionIssues(
+        createStatusListSchema.options,
+        value,
+        result.error.issues,
+      );
+      return c.json({ error: issues }, 400);
     }
     return result.data;
   }),
@@ -149,7 +207,12 @@ app.patch(
   validator("json", (value, c) => {
     const result = updateStatusListSchema.safeParse(value);
     if (!result.success) {
-      return c.json({ error: result.error.issues }, 400);
+      const issues = compatUnionIssues(
+        updateStatusListSchema.options,
+        value,
+        result.error.issues,
+      );
+      return c.json({ error: issues }, 400);
     }
     return result.data;
   }),

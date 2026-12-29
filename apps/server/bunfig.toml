@@ -1,0 +1,8 @@
+[test]
+# Only run tests from tests/ (tsc -b emits compiled copies into dist/).
+root = "./tests"
+# Sets the test env vars before any test file (and packages/env) is loaded.
+preload = ["./tests/setup.ts"]
+# Match the old vitest coverage scope: only this app's src/.
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = ["tests/**", "../../packages/**"]

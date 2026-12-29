@@ -1,6 +1,6 @@
+import { beforeEach, describe, expect, it } from "bun:test";
 import { deflateSync } from "node:zlib";
 import { updateStatusList } from "@status-list-server/db";
-import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/index";
 import { backfillListMeta } from "../src/lib/list-meta";
 import {
@@ -118,8 +118,10 @@ describe("decompression limits", () => {
 
   it("stops reading an oversized body sent without Content-Length", async () => {
     // Hono cuts the stream at the cap; the JSON validator then fails first.
+    // The route keeps this hono 4 response on hono 5.
     const res = await create(oversizedBody);
     expect(res.status).toBe(400);
+    expect(await res.text()).toBe("Malformed JSON in request body");
   });
 });
 
@@ -493,7 +495,7 @@ describe("backfillListMeta", () => {
 
     expect(result).toEqual({
       updated: 2,
-      unreadable: [{ id: ids[2], format: "token" }],
+      unreadable: [{ id: ids[2] as string, format: "token" }],
     });
     expect((await readRow(ids[0] as string))?.meta).not.toBeNull();
     expect(

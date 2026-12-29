@@ -13,4 +13,4 @@ changelog:
     - title: Dependencies and build
       labels: [npm, docker, dependencies]
     - title: Other changes
-      labels: ['*']
+      labels: ["*"]

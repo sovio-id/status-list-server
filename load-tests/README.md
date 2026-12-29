@@ -163,11 +163,12 @@ non-zero k6 exit code means a threshold was breached.
   `node:zlib` + base64url (see `fixtures/generate.ts`), so the seed container
   needs no npm dependencies. The server only *parses* the JWT, so a fake
   signature is sufficient.
-- **The harness serves from source, not the production bundle.** The compiled
-  `apps/server/dist/index.mjs` loads the native `@libsql` binding dynamically
-  and the production `Dockerfile` runner stage ships no `node_modules`, so the
-  bundle cannot start as-is. The harness (`run.sh` and `Dockerfile.server`)
-  runs `apps/server/src/index.ts` directly, which is functionally identical over
-  HTTP. See the note on the production image below.
+- **The harness serves from source, not the production bundle.** The harness
+  (`run.sh` and `Dockerfile.server`) runs `apps/server/src/index.ts` directly,
+  which is functionally identical over HTTP. The production bundle
+  (`apps/server/dist/index.mjs`, built with `bun build`) includes every
+  dependency except the native `@libsql` binding, which libsql loads
+  dynamically; the production `Dockerfile` copies that binding into the runner
+  stage, so the image starts without network access.
 - **`packages/db` migrations path.** It now uses `fileURLToPath`, so the server
   starts correctly even when the repository path contains spaces.

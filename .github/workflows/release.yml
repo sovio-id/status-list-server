@@ -10,7 +10,7 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
 
 env:
   SERVICE: status-list-server

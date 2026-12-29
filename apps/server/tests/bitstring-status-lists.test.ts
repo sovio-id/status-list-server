@@ -1,5 +1,5 @@
+import { beforeEach, describe, expect, it } from "bun:test";
 import { gzipSync } from "node:zlib";
-import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/index";
 import {
   clearDb,
