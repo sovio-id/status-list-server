@@ -53,24 +53,26 @@ The API is running at [http://localhost:3000](http://localhost:3000).
 
 ## Status Lists
 
-A status list is a compressed bit array where each credential has one position (an index). The issuer sets the bits to mark a credential as revoked, suspended or otherwise changed, and verifiers read the list to check. The server supports two formats and keeps each list in the format it was created in.
+A status list is a compressed list of bits. Every credential gets one position (index) in this list. The issuer changes the bit to show that a credential is revoked or suspended. The verifier reads the list to check the status of a credential.
+
+This server supports two formats. Each list stays in the format it was created in.
 
 | | Token Status List | Bitstring Status List |
 |---|---|---|
 | Spec | [draft-ietf-oauth-status-list](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list) | [W3C Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/) |
 | Request body | `{ "id", "jwt" }` | `{ "id", "vc" }` |
 | Served as | `application/statuslist+jwt` | `application/ld+json` |
-| List encoding | zlib, base64url, in the `status_list.lst` claim | multibase `u` + base64url gzip, in `credentialSubject.encodedList` |
-| Cache lifetime | `ttl` claim (seconds), never past `exp` | `credentialSubject.ttl` (milliseconds) |
+| List encoding | zlib + base64url, in the `status_list.lst` claim | multibase `u` + base64url gzip, in `credentialSubject.encodedList` |
+| Cache time | `ttl` claim (seconds), never more than `exp` | `credentialSubject.ttl` (milliseconds) |
 
-The server does not sign anything and does not verify signatures. Your issuer signs the JWT (or the credential proof) before sending it. The server checks only that the payload is well formed, and stores and serves it unchanged.
+The server does not sign anything and does not verify any signature. Your issuer must sign the JWT (or the credential proof) before sending it. The server only checks that the data is in the correct format, then saves it and serves it as it is.
 
 ### Token Status List
 
-Send the signed Status List Token as `jwt`. The server checks that:
+Send the signed Status List Token in `jwt`. The server checks these things:
 
-- the JWT has three parts and its payload has a `status_list` claim with `bits` (one of `1`, `2`, `4`, `8`) and a non-empty `lst`;
-- `lst` is valid zlib data and is at most 1 MiB once decompressed.
+- The JWT has three parts, and its payload has a `status_list` claim with `bits` (one of `1`, `2`, `4`, `8`) and a non-empty `lst`.
+- `lst` is valid zlib data, and it is not more than 1 MiB after decompression.
 
 ```json
 {
@@ -79,16 +81,16 @@ Send the signed Status List Token as `jwt`. The server checks that:
 }
 ```
 
-If the token carries a `ttl` or `exp` claim (in seconds), `GET` sends `Cache-Control: public, max-age=<seconds>`. Without either, or once the token has expired, it sends `no-store`.
+If the token has a `ttl` or `exp` claim (in seconds), `GET` sends `Cache-Control: public, max-age=<seconds>`. If both are missing, or the token is already expired, it sends `no-store`.
 
 ### Bitstring Status List
 
-Send the full `BitstringStatusListCredential` as `vc`. The server checks that:
+Send the full `BitstringStatusListCredential` in `vc`. The server checks these things:
 
-- `@context` includes `https://www.w3.org/ns/credentials/v2` and `type` includes `BitstringStatusListCredential`;
-- each `credentialSubject` has `type` `BitstringStatusList`, a `statusPurpose` and an `encodedList`;
-- `encodedList` starts with `u` and is base64url gzip data, holds at least 131,072 entries (`statusSize` bits each, default 1), and is at most 1 MiB once decompressed;
-- there are at most 8 `credentialSubject` entries, and all lists together decompress to at most 4 MiB.
+- `@context` has `https://www.w3.org/ns/credentials/v2`, and `type` has `BitstringStatusListCredential`.
+- Every `credentialSubject` has `type` as `BitstringStatusList`, a `statusPurpose` and an `encodedList`.
+- `encodedList` starts with `u` and is base64url gzip data. It must have at least 131,072 entries (each entry is `statusSize` bits, default is 1). It must not be more than 1 MiB after decompression.
+- There are at most 8 `credentialSubject` entries, and all lists together are not more than 4 MiB after decompression.
 
 ```json
 {
@@ -110,41 +112,41 @@ Send the full `BitstringStatusListCredential` as `vc`. The server checks that:
 }
 ```
 
-A list of 131,072 empty entries (all zeros) is `"u" + base64url(gzip(16384 zero bytes))`. To make one:
+An empty list with 131,072 entries (all zeros) is `"u" + base64url(gzip(16384 zero bytes))`. You can make one with this command:
 
 ```bash
 bun -e 'const { gzipSync } = require("node:zlib"); console.log("u" + gzipSync(Buffer.alloc(16384)).toString("base64url"))'
 ```
 
-If `credentialSubject.ttl` is set (milliseconds, the shortest one if there are several), `GET` sends `Cache-Control: public, max-age=<seconds>`. Without it, the response is `no-store`.
+If `credentialSubject.ttl` is given (in milliseconds; if there are many subjects, the smallest one is used), `GET` sends `Cache-Control: public, max-age=<seconds>`. If it is not given, the response is `no-store`.
 
-### What cannot change after creation
+### What cannot be changed after creation
 
-Credentials already issued point into a list by index, so an update must keep the list's shape. `PATCH` is rejected with `400` if it changes any of these:
+Credentials that are already issued point to a position in the list. So an update must keep the same shape of the list. `PATCH` gives `400` if it changes any of these:
 
-| Format | Fixed after creation |
+| Format | Cannot be changed |
 |---|---|
 | Token | `bits`, and the number of entries in `lst` |
-| Bitstring | number of `credentialSubject` entries, and for each: `statusSize`, `statusPurpose`, number of entries in `encodedList`, `statusMessages` |
+| Bitstring | number of `credentialSubject` entries, and for each one: `statusSize`, `statusPurpose`, number of entries in `encodedList`, `statusMessages` |
 
-A `PATCH` must use the same format as the stored list (`jwt` for a token list, `vc` for a bitstring list).
+`PATCH` must use the same format as the stored list: `jwt` for a token list and `vc` for a bitstring list.
 
 ## API Endpoints
 
-Write endpoints require the `x-api-key` header with the configured `API_KEY` value. Reads need no authentication.
+Write endpoints need the `x-api-key` header with the value of `API_KEY`. Read endpoints do not need any authentication.
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/health` | None | Health check |
 | `POST` | `/status-lists` | Required | Create a new status list |
 | `PATCH` | `/status-lists/:list_id` | Required | Update an existing status list |
-| `GET` | `/status-lists/:list_id` | None | Retrieve a status list |
+| `GET` | `/status-lists/:list_id` | None | Get a status list |
 
-`id` and `:list_id` must be UUIDs. Request bodies are limited to 2 MiB, and a body with unknown top-level fields, or with both `jwt` and `vc`, is rejected.
+`id` and `:list_id` must be a UUID. The request body can be at most 2 MiB. A body with extra top-level fields, or with both `jwt` and `vc`, is rejected.
 
 ### POST /status-lists
 
-Creates a list. The body is `{ "id", "jwt" }` or `{ "id", "vc" }` as shown above. The response is `201` with `{ "id": "<uuid>" }`, an `ETag` header (the version of the list) and a `Location` header.
+Creates a list. The body is `{ "id", "jwt" }` or `{ "id", "vc" }`, as shown above. The response is `201` with `{ "id": "<uuid>" }`, an `ETag` header (version of the list) and a `Location` header.
 
 ```bash
 curl -X POST http://localhost:3000/status-lists \
@@ -157,7 +159,7 @@ curl -X POST http://localhost:3000/status-lists \
 
 Replaces the stored list. The body is `{ "jwt" }` or `{ "vc" }`. The response is `200` with `{ "id": "<uuid>" }` and the new `ETag`.
 
-Send the `ETag` you got from `GET` (or from the previous `POST`/`PATCH`) in `If-Match`. Without it, or with `If-Match: *`, the server answers `428 Precondition Required`. If the list changed since you read it, it answers `412 Precondition Failed`: read it again, reapply your change and retry. This stops two concurrent updates from overwriting each other and losing a revocation.
+Send the `ETag` that you got from `GET` (or from the last `POST`/`PATCH`) in the `If-Match` header. If it is missing, or if it is `If-Match: *`, the server gives `428 Precondition Required`. If the list was changed after you read it, the server gives `412 Precondition Failed`. In this case, read the list again, apply your change again and retry. This way, two updates at the same time cannot overwrite each other and no revocation is lost.
 
 ```bash
 curl -X PATCH http://localhost:3000/status-lists/<uuid> \
@@ -169,7 +171,7 @@ curl -X PATCH http://localhost:3000/status-lists/<uuid> \
 
 ### GET /status-lists/:list_id
 
-Returns the stored list as `application/statuslist+jwt` (token) or `application/ld+json` (bitstring), with `ETag` and `Cache-Control` headers. If `If-None-Match` matches the current `ETag`, the server answers `304 Not Modified` without a body, so a verifier can refresh a cached list cheaply.
+Returns the stored list as `application/statuslist+jwt` (token) or `application/ld+json` (bitstring), with `ETag` and `Cache-Control` headers. If `If-None-Match` is same as the current `ETag`, the server gives `304 Not Modified` without body. So a verifier can refresh its cached list very cheaply.
 
 ```bash
 curl http://localhost:3000/status-lists/<uuid>
@@ -177,18 +179,18 @@ curl http://localhost:3000/status-lists/<uuid>
 
 ### Error responses
 
-Errors are JSON: `{ "error": "<message>" }`. A body that fails validation returns `{ "error": [<validation issues>] }`.
+Errors are in JSON: `{ "error": "<message>" }`. If the body fails validation, you get `{ "error": [<validation issues>] }`.
 
 | Status | When |
 |---|---|
-| `400` | Invalid body, invalid `id`, invalid `If-Match`, wrong format for the stored list, or a change to a fixed field |
-| `401` | Missing or wrong `x-api-key` |
+| `400` | Wrong body, wrong `id`, wrong `If-Match`, wrong format for the stored list, or a change in a field that cannot be changed |
+| `401` | `x-api-key` is missing or wrong |
 | `404` | List not found |
 | `409` | `POST` with an `id` that already exists |
-| `412` | `If-Match` does not match the current version |
-| `413` | Request body larger than 2 MiB |
+| `412` | `If-Match` is not same as the current version |
+| `413` | Request body is more than 2 MiB |
 | `428` | `PATCH` without an `If-Match` ETag (or with `*`) |
-| `500` | The stored list cannot be read; see `bun run db:backfill-meta` below |
+| `500` | The stored list cannot be read. See `bun run db:backfill-meta` below |
 
 ## Docker
 
