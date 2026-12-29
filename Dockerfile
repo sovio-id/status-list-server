@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.5-alpine AS build
+FROM oven/bun:1.5.0-alpine AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY apps/server/package.json ./apps/server/
@@ -13,7 +13,7 @@ RUN bun run build
 RUN mkdir -p /out/node_modules/@libsql && \
     cp -RL node_modules/.bun/@libsql+linux-*/node_modules/@libsql/linux-* /out/node_modules/@libsql/
 
-FROM oven/bun:1.4.5-alpine AS runner
+FROM oven/bun:1.5.0-alpine AS runner
 WORKDIR /app
 COPY --from=build /app/apps/server/dist ./dist
 COPY --from=build /app/packages/db/src/migrations ./dist/migrations
