@@ -51,6 +51,20 @@ The server works with SQLite and PostgreSQL. It checks `DATABASE_URL` to decide 
 
 The API is the same for both. Migrations run automatically when the server starts, so you do not need to create the tables manually. With PostgreSQL, many servers can start at the same time, and only one of them runs the migrations.
 
+Some points for PostgreSQL:
+
+- **Version:** tested on PostgreSQL 14, 16 and 18.
+- **User:** you do not need an admin user. Create a normal user and make it the owner of the database:
+
+  ```sql
+  CREATE ROLE status_list LOGIN PASSWORD 'choose-a-password';
+  CREATE DATABASE status_list OWNER status_list;
+  ```
+
+- **TLS:** add `?sslmode=require` to the URL. To also check the server certificate, use `?sslmode=verify-full`. If the certificate is from a private CA, set `NODE_EXTRA_CA_CERTS` to the CA file.
+- **Connections:** each server opens up to 10 connections.
+- **PgBouncer:** transaction mode works, but `max_prepared_statements` must be more than 0.
+
 Start the server in development mode:
 
 ```bash
